@@ -17,11 +17,11 @@ def test_template_and_static_assets():
     assert '/downloads' not in {e.attrib['Target'] for e in configs.values()}  # never used by the app
     public='https://raw.githubusercontent.com/Zilcho-Labs/zilcho-subs/main/'
     assert tree.findtext('Repository').startswith('ghcr.io/zilcho-labs/zilcho-subs:')
-    assert tree.findtext('TemplateURL')==public+'unraid/zilcho-subs.xml'
+    assert tree.findtext('TemplateURL')=='https://raw.githubusercontent.com/Zilcho-Labs/unraid-templates/main/templates/zilcho-subs.xml'
     assert tree.findtext('Icon')==public+'zilcho_subs/static/branding/app-logo.png' and (ROOT/'zilcho_subs/static/branding/app-logo.png').is_file()
     profile=ET.parse(ROOT/'ca_profile.xml').getroot()  # Unraid Community Applications needs a non-empty Profile
     assert profile.tag=='CommunityApplications' and len(profile.findtext('Profile').strip())>50
-    assert configs['Web UI Password'].attrib['Mask']=='true'
+    assert configs['Graphics Device (optional)'].attrib['Target']=='/dev/dri'
     assert tree.findtext('Privileged')=='false'
     html=(ROOT/'zilcho_subs/static/index.html').read_text(encoding='utf-8')
     js=(ROOT/'zilcho_subs/static/app.js').read_text(encoding='utf-8')
@@ -82,7 +82,8 @@ def test_credit_links_and_license_collection(tmp_path,monkeypatch):
     html=(ROOT/'zilcho_subs/static/index.html').read_text(encoding='utf-8')
     for path in re.findall(r'href="(/static/licenses/[^\"]+)"',html):
         assert (ROOT/'zilcho_subs'/path.lstrip('/')).is_file()
-    assert 'About &amp; credits' in html
+    assert 'About &amp; Licences' in html
+    assert 'GNU GENERAL PUBLIC LICENSE' in (ROOT/'LICENSE').read_text(encoding='utf-8')
     original=tmp_path/'original-LICENSE'; original.write_text('Copyright Example. Permission granted.',encoding='utf-8')
     class Info(dict):
         def get_all(self,key,default): return default

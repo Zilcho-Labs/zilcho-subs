@@ -38,7 +38,7 @@ def test_page_logic_under_node():
 
 def test_every_script_id_exists_and_the_sidebar_has_eight_entries():
     out = run_node('page_wiring_check.js')
-    assert out['nav'] == ['Queue', 'Library', 'Library status', 'Translate subtitles', 'Speech models', 'Language packs', 'Settings', 'About &amp; credits']
+    assert out['nav'] == ['Library', 'History &amp; Quality', 'Library status', 'Translate SRT', 'Models &amp; Languages', 'Settings', 'My Account']
 
 
 def test_moved_features_are_where_the_card_put_them():
@@ -60,7 +60,7 @@ def test_moved_features_are_where_the_card_put_them():
 
 def test_old_page_names_still_redirect():
     app = (STATIC / 'app.js').read_text(encoding='utf-8')
-    assert "VIEW_ALIASES={music:'library',quality:'queue',coverage:'monitor'}" in app
+    assert "VIEW_ALIASES={music:'library',quality:'queue',coverage:'monitor',languages:'models'}" in app
 
 
 # ----- the search endpoint and the buttons' requests, against the real API -----
@@ -183,3 +183,14 @@ def test_retry_failed_requeues_the_failed_files_of_that_library_only(env):
     assert r['queued'] == len(failed) == 2 and r['errors'] == []
     with store.db() as db: states = {row['path']: row['state'] for row in db.execute('SELECT path,state FROM audit')}
     assert states['tv/Bleach/Bleach 01.mkv'] == 'queued' and states['movies/The Matrix.mkv'] == 'failed'   # Movies still failed
+
+
+def test_folder_card_rules_in_the_browser_script():
+    import shutil, subprocess
+    from pathlib import Path
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
+    here = Path(__file__).parent
+    done = subprocess.run(['node', str(here / 'folders_check.js'),
+                           str(here.parent / 'zilcho_subs' / 'static')], capture_output=True, text=True)
+    assert done.returncode == 0 and 'ok' in done.stdout, done.stderr

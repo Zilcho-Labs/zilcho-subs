@@ -33,6 +33,17 @@ def main(lock_path,archive_dir,work_dir):
     (archives/'ctranslate2-submodules.txt').write_text(status,encoding='utf-8')
     with tarfile.open(archives/'ctranslate2-source-with-submodules.tar.gz','w:gz') as archive:
         archive.add(checkout,arcname='ctranslate2',filter=lambda info:None if '.git' in Path(info.name).parts else info)
+    if 'whisper_cpp' in lock:
+        wc=lock['whisper_cpp']; wc_out=work/'whisper.cpp'
+        subprocess.run(['git','init',str(wc_out)],check=True)
+        def wgit(*args):
+            result=subprocess.run(['git','-C',str(wc_out),*args],capture_output=True,text=True)
+            if result.returncode: raise RuntimeError('whisper.cpp checkout failed: '+result.stderr[:2500])
+            return result.stdout
+        wgit('remote','add','origin',wc['repository']); wgit('fetch','--depth=1','origin',wc['commit']); wgit('checkout','--detach','FETCH_HEAD')
+        if wgit('rev-parse','HEAD').strip()!=wc['commit']: raise ValueError('whisper.cpp checkout mismatch')
+        with tarfile.open(archives/'whisper-cpp-source.tar.gz','w:gz') as archive:
+            archive.add(wc_out,arcname='whisper.cpp',filter=lambda info:None if '.git' in Path(info.name).parts else info)
     (archives/'native-lock.json').write_text(json.dumps(lock,indent=2),encoding='utf-8')
     manifest=[]
     for path in sorted(archives.iterdir()):

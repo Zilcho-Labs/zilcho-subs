@@ -11,6 +11,7 @@ Nothing is published, pushed or installed: publishing needs the owner's approval
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Commit,
+  [string]$Version,
   [string]$CopyTo
 )
 $ErrorActionPreference = 'Stop'
@@ -37,7 +38,7 @@ foreach ($old in $tree, $evidence) { if (Test-Path $old) { Quiet git -C $repo wo
 Run git -C $repo worktree add --detach $tree $sha
 try {
   $version = ((Get-Content "$tree\zilcho_subs\__init__.py") -replace '.*"(.+)".*', '$1').Trim()
-  $label = "$version-rc.$(Get-Date -Format 'yyyyMMddHHmm')"
+  $label = if ($Version) { $Version } else { "$version-rc.$(Get-Date -Format 'yyyyMMddHHmm')" }
   $out = Join-Path $workspace "release-artifacts\zilcho-subs\$label"
   if (Test-Path $out) { throw "Refusing to overwrite $out" }
   Write-Host "Version $version, candidate $label"
@@ -48,15 +49,14 @@ try {
   Run docker build --target native-sources --output "type=local,dest=$evidence\sources\native" $tree
 
   Step 'Checks: locked-down start, sign-in, real engines offline, native linkage'
-  $password = 'local-release-' + [guid]::NewGuid().ToString('N')
   Cleanup
   try {
     Run docker run --rm --user 0 --entrypoint sh -v subs-check-media:/media zilcho-subs:check -c 'touch /media/.keep && chown -R 99:100 /media'
     Run docker run -d --name subs-check --cpus=2 --memory=6g --read-only --tmpfs /tmp:size=256m `
       --security-opt=no-new-privileges --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID `
-      -e "ZILCHO_PASSWORD=$password" -v subs-check-media:/media -v subs-check-config:/config zilcho-subs:check
+      -v subs-check-media:/media -v subs-check-config:/config zilcho-subs:check
     $probe = @'
-import json, sys, time, urllib.request, urllib.error
+import json, pathlib, shutil, sys, time, urllib.request, urllib.error
 for _ in range(60):
     try:
         health = json.load(urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=2)); break
@@ -65,15 +65,17 @@ else: sys.exit('service did not start')
 try:
     urllib.request.urlopen('http://127.0.0.1:8765/api/state'); sys.exit('state visible without sign-in')
 except urllib.error.HTTPError as e: assert e.code == 401
+assert pathlib.Path('/config/setup-code.txt').is_file()
+assert shutil.which('whisper-cli')
 print('version', health['version'])
 '@
     $check = $probe | docker exec -i --user 99:100 subs-check python -
     if ($LASTEXITCODE -or $check -notmatch [regex]::Escape("version $version")) { throw "Startup / sign-in / version check failed: $check" }
     if ((docker exec subs-check stat -c %u /config/queue.sqlite3).Trim() -ne '99') { throw 'queue.sqlite3 is not owned by 99' }
     Get-Content "$tree\tools\container_smoke.py" -Raw | docker exec -i --user 99:100 subs-check sh -c 'cat > /tmp/container_smoke.py'
-    Run docker exec -e "ZILCHO_PASSWORD=$password" --user 99:100 subs-check python /tmp/container_smoke.py prepare
+    Run docker exec --user 99:100 subs-check python /tmp/container_smoke.py prepare
     Run docker network disconnect bridge subs-check
-    Run docker exec -e "ZILCHO_PASSWORD=$password" --user 99:100 subs-check python /tmp/container_smoke.py process
+    Run docker exec --user 99:100 subs-check python /tmp/container_smoke.py process
     Get-Content "$tree\tools\capture_native.py" -Raw | docker exec -i --user 99:100 subs-check sh -c 'cat > /tmp/capture_native.py'
     Run docker exec --user 99:100 subs-check python /tmp/capture_native.py /tmp/native-linkage.json
     Step 'Collect license evidence from the image'

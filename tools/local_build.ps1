@@ -60,7 +60,7 @@ try {
   Run docker run --rm --user 0 --entrypoint sh -v subs-check-media:/media zilcho-subs:check -c 'touch /media/.keep && chown -R 99:100 /media'
   Run docker run -d --name subs-check --cpus=2 --memory=6g --read-only --tmpfs /tmp:size=256m `
     --security-opt=no-new-privileges --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID `
-    -e "ZILCHO_PASSWORD=$password" -v subs-check-media:/media -v subs-check-config:/config zilcho-subs:check
+    -v subs-check-media:/media -v subs-check-config:/config zilcho-subs:check
   $probe = @'
 import json, sys, time, urllib.request, urllib.error
 for _ in range(60):
@@ -79,13 +79,14 @@ print('version', health['version'])
   if ($out -notmatch [regex]::Escape("version $version")) { throw "App reports the wrong version: $out" }
   $owner = (docker exec subs-check stat -c %u /config/queue.sqlite3).Trim()
   if ($owner -ne '99') { throw "queue.sqlite3 owner is $owner, expected 99" }
-  Run docker exec --user 99:100 subs-check python -c 'import faster_whisper, zilcho_subs.local_packs'
+  Run docker exec --user 99:100 subs-check python -c 'import faster_whisper, zilcho_subs.local_packs, zilcho_subs.accounts, zilcho_subs.hardware'
+  Run docker exec --user 99:100 subs-check which whisper-cli
 
   Step 'Checks: real speech + translation engines, then offline'
   Get-Content "$build\tools\container_smoke.py" -Raw | docker exec -i --user 99:100 subs-check sh -c 'cat > /tmp/container_smoke.py'
-  Run docker exec -e "ZILCHO_PASSWORD=$password" --user 99:100 subs-check python /tmp/container_smoke.py prepare
+  Run docker exec --user 99:100 subs-check python /tmp/container_smoke.py prepare
   Run docker network disconnect bridge subs-check
-  Run docker exec -e "ZILCHO_PASSWORD=$password" --user 99:100 subs-check python /tmp/container_smoke.py process
+  Run docker exec --user 99:100 subs-check python /tmp/container_smoke.py process
 }
 finally { Cleanup }
 

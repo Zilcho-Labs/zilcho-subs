@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 from contextlib import contextmanager
 from pydantic import BaseModel, Field, field_validator, model_validator
+from . import cpu
 
 MODELS = ("tiny", "base", "small", "medium", "large-v3")
 LANGUAGES = {"auto":"Auto detect", "ja":"Japanese", "ko":"Korean", "zh":"Chinese", "en":"English", "es":"Spanish", "fr":"French", "de":"German", "it":"Italian", "pt":"Portuguese", "ru":"Russian", "ar":"Arabic", "hi":"Hindi", "vi":"Vietnamese", "th":"Thai", "id":"Indonesian", "nl":"Dutch", "pl":"Polish", "uk":"Ukrainian", "tr":"Turkish"}
@@ -65,7 +66,9 @@ class Settings(BaseModel):
     model: str = "medium"
     source_language: str = "auto"
     target_languages: list[str] = Field(default_factory=lambda: ["en"], min_length=1, max_length=8)
-    cpu_threads: int = Field(default=2, ge=1, le=32)
+    # until one is chosen: the suggested number for this server (see zilcho_subs.cpu)
+    cpu_threads: int = Field(default_factory=lambda: cpu.facts()['recommended'], ge=1, le=32)
+    processing_mode: str = "hybrid"  # hybrid (GPU+CPU on 1 video), parallel (1 GPU + 1 CPU job), gpu, cpu
     watcher_enabled: bool = False
     scan_dirs: list[str] = Field(default_factory=lambda: [""])  # every library's folders; kept in step with `libraries`
     libraries: list[Library] = Field(default_factory=list, max_length=32)
@@ -118,6 +121,13 @@ class Settings(BaseModel):
     @classmethod
     def model_valid(cls, value):
         if value not in MODELS: raise ValueError("Choose tiny, base, small, medium or large-v3")
+        return value
+
+    @field_validator("processing_mode")
+    @classmethod
+    def mode_valid(cls, value):
+        if value not in ("hybrid", "parallel", "gpu", "cpu"):
+            raise ValueError("Choose hybrid, parallel, gpu or cpu")
         return value
 
     @field_validator("source_language", "lyrics_language")
@@ -212,6 +222,55 @@ class Store:
               CREATE TABLE IF NOT EXISTS quality(job_id TEXT NOT NULL, language TEXT NOT NULL, path TEXT NOT NULL,
                 words INTEGER NOT NULL, segments INTEGER NOT NULL, confidence REAL, updated REAL NOT NULL, PRIMARY KEY(job_id,language));
               CREATE TRIGGER IF NOT EXISTS quality_cleanup AFTER DELETE ON jobs BEGIN DELETE FROM quality WHERE job_id=old.id; END;
+              CREATE TABLE IF NOT EXISTS auth_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS users(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                email TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+                message_address TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL,
+                must_change INTEGER NOT NULL DEFAULT 0,
+                temp_expires REAL,
+                totp_secret TEXT NOT NULL DEFAULT '',
+                totp_on INTEGER NOT NULL DEFAULT 0,
+                totp_step INTEGER NOT NULL DEFAULT 0,
+                backup_codes TEXT NOT NULL DEFAULT '[]',
+                events TEXT NOT NULL DEFAULT '[]',
+                created_at REAL NOT NULL,
+                last_sign_in REAL
+              );
+              CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email != '';
+              CREATE TABLE IF NOT EXISTS sessions(
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                last_used REAL NOT NULL,
+                pending INTEGER NOT NULL DEFAULT 0
+              );
+              CREATE TABLE IF NOT EXISTS reset_links(
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                expires REAL NOT NULL
+              );
+              CREATE TABLE IF NOT EXISTS sign_in_failures(
+                account TEXT NOT NULL,
+                address TEXT NOT NULL,
+                at REAL NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS failures_account ON sign_in_failures(account, at);
+              CREATE INDEX IF NOT EXISTS failures_address ON sign_in_failures(address, at);
+              CREATE TABLE IF NOT EXISTS notify_outbox(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                tries INTEGER NOT NULL DEFAULT 0,
+                due REAL NOT NULL
+              );
             """)
             # Upgrade existing app-data in place; serialize migrations across web/worker processes.
             db.execute("BEGIN IMMEDIATE")
@@ -431,6 +490,166 @@ class Store:
         with self.db() as db:
             db.execute("UPDATE jobs SET status=CASE WHEN resume_after_pause=1 THEN 'queued' ELSE 'paused' END,pause_requested=0,resume_after_pause=0,stage='Interrupted pause; checkpoint retained',updated=? WHERE status='pausing'",(time.time(),))
             db.execute("UPDATE jobs SET status='failed',stage='Interrupted',error='Service restarted during this job. Retry explicitly.',updated=? WHERE status IN ('running','cancelling')",(time.time(),))
+
+    # ---- accounts, sessions, and notifications store ----
+    _USER_COLS = {"username", "name", "role", "enabled", "email", "message_address", "password",
+                  "must_change", "temp_expires", "totp_secret", "totp_on", "totp_step",
+                  "backup_codes", "events", "created_at", "last_sign_in"}
+
+    def get_meta(self, key: str) -> str | None:
+        with self.db() as db:
+            row = db.execute("SELECT value FROM auth_meta WHERE key=?", (key,)).fetchone()
+            return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO auth_meta(key, value) VALUES(?, ?)", (key, value))
+
+    def users(self) -> list[dict]:
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM users ORDER BY id").fetchall()]
+
+    def user(self, user_id: int) -> dict | None:
+        with self.db() as db:
+            row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            return dict(row) if row else None
+
+    def user_by_name(self, username: str) -> dict | None:
+        with self.db() as db:
+            row = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+            return dict(row) if row else None
+
+    def user_by_email(self, email: str) -> dict | None:
+        if not email:
+            return None
+        with self.db() as db:
+            row = db.execute("SELECT * FROM users WHERE email=? AND email != ''", (email,)).fetchone()
+            return dict(row) if row else None
+
+    def add_user(self, **fields) -> int:
+        if not fields or set(fields) - self._USER_COLS:
+            raise ValueError("Invalid user fields")
+        cols = list(fields.keys())
+        marks = ",".join("?" for _ in cols)
+        with self.db() as db:
+            cur = db.execute(f"INSERT INTO users({','.join(cols)}) VALUES({marks})", [fields[c] for c in cols])
+            return int(cur.lastrowid)
+
+    def update_user(self, user_id: int, **fields) -> None:
+        if not fields or set(fields) - self._USER_COLS:
+            raise ValueError("Invalid user fields")
+        cols = list(fields.keys())
+        sets = ",".join(f"{c}=?" for c in cols)
+        with self.db() as db:
+            db.execute(f"UPDATE users SET {sets} WHERE id=?", [fields[c] for c in cols] + [user_id])
+
+    def delete_user(self, user_id: int) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM reset_links WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM notify_outbox WHERE recipient=?", (f"user:{user_id}",))
+            db.execute("DELETE FROM users WHERE id=?", (user_id,))
+
+    def session(self, token_hash: str) -> dict | None:
+        with self.db() as db:
+            row = db.execute("SELECT * FROM sessions WHERE token_hash=?", (token_hash,)).fetchone()
+            return dict(row) if row else None
+
+    def add_session(self, token_hash: str, user_id: int, now: float, pending: bool = False) -> None:
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO sessions(token_hash, user_id, created_at, last_used, pending) VALUES(?,?,?,?,?)",
+                       (token_hash, user_id, now, now, int(bool(pending))))
+
+    def touch_session(self, token_hash: str, now: float) -> None:
+        with self.db() as db:
+            db.execute("UPDATE sessions SET last_used=? WHERE token_hash=?", (now, token_hash))
+
+    def delete_session(self, token_hash: str) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+
+    def delete_user_sessions(self, user_id: int, keep: str = "") -> None:
+        with self.db() as db:
+            if keep:
+                db.execute("DELETE FROM sessions WHERE user_id=? AND token_hash != ?", (user_id, keep))
+            else:
+                db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+
+    def prune_sessions(self, cutoff: float, pending_cutoff: float) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM sessions WHERE (pending=0 AND last_used<?) OR (pending=1 AND created_at<?)",
+                       (cutoff, pending_cutoff))
+
+    def add_reset_link(self, token_hash: str, user_id: int, created_at: float, expires: float) -> None:
+        with self.db() as db:
+            db.execute("INSERT INTO reset_links(token_hash, user_id, created_at, expires) VALUES(?,?,?,?)",
+                       (token_hash, user_id, created_at, expires))
+
+    def reset_link(self, token_hash: str) -> dict | None:
+        with self.db() as db:
+            row = db.execute("SELECT * FROM reset_links WHERE token_hash=?", (token_hash,)).fetchone()
+            return dict(row) if row else None
+
+    def expire_reset_links(self, user_id: int) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM reset_links WHERE user_id=?", (user_id,))
+
+    def count_reset_links(self, user_id: int, since: float) -> int:
+        with self.db() as db:
+            return int(db.execute("SELECT COUNT(*) FROM reset_links WHERE user_id=? AND created_at>=?", (user_id, since)).fetchone()[0])
+
+    def add_failure(self, account: str, address: str, at: float) -> None:
+        with self.db() as db:
+            db.execute("INSERT INTO sign_in_failures(account, address, at) VALUES(?,?,?)", (account, address, at))
+
+    def forget_failure(self, account: str, address: str, at: float) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM sign_in_failures WHERE rowid IN (SELECT rowid FROM sign_in_failures WHERE account=? AND address=? AND at=? LIMIT 1)",
+                       (account, address, at))
+
+    def failures(self, account: str, since: float) -> list[dict]:
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM sign_in_failures WHERE account=? AND at>? ORDER BY at", (account, since)).fetchall()]
+
+    def failures_from(self, address: str, since: float) -> int:
+        with self.db() as db:
+            return int(db.execute("SELECT COUNT(*) FROM sign_in_failures WHERE address=? AND at>?", (address, since)).fetchone()[0])
+
+    def clear_failures(self, account: str, address: str | None = None) -> None:
+        with self.db() as db:
+            if address is None:
+                db.execute("DELETE FROM sign_in_failures WHERE account=?", (account,))
+            else:
+                db.execute("DELETE FROM sign_in_failures WHERE account=? AND address=?", (account, address))
+
+    def prune_failures(self, cutoff: float) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM sign_in_failures WHERE at<?", (cutoff,))
+
+    def add_outbox(self, recipient: str, title: str, body: str, due: float) -> None:
+        with self.db() as db:
+            db.execute("INSERT INTO notify_outbox(recipient, title, body, tries, due) VALUES(?,?,?,0,?)",
+                       (recipient, title, body, due))
+
+    def due_outbox(self, now: float) -> list[dict]:
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM notify_outbox WHERE due<=? ORDER BY id LIMIT 50", (now,)).fetchall()]
+
+    def retry_outbox(self, row_id: int, tries: int, due: float) -> None:
+        with self.db() as db:
+            db.execute("UPDATE notify_outbox SET tries=?, due=? WHERE id=?", (tries, due, row_id))
+
+    def delete_outbox(self, row_id: int) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM notify_outbox WHERE id=?", (row_id,))
+
+    def drop_outbox(self, recipient: str) -> None:
+        with self.db() as db:
+            db.execute("DELETE FROM notify_outbox WHERE recipient=?", (recipient,))
+
+    def active_count(self) -> int:
+        with self.db() as db:
+            return int(db.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running','cancelling','pausing','paused')").fetchone()[0])
 
 
 def stamp(seconds):

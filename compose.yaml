@@ -8,7 +8,6 @@ services:
     ports:
       - "${WEB_PORT:-8765}:8765"
     environment:
-      ZILCHO_PASSWORD: "${ZILCHO_PASSWORD:?Set a unique password of at least 12 characters}"
       PUID: "${PUID:-99}"
       PGID: "${PGID:-100}"
       TZ: "${TZ:-UTC}"
@@ -16,7 +15,9 @@ services:
     volumes:
       - "${APPDATA_PATH:-./config}:/config"
       - "${MEDIA_PATH:?Set MEDIA_PATH to your imported media library}:/media:rw"
-    cpus: "${CPU_LIMIT:-2}"
+    # Uncomment on Linux servers with Intel or AMD graphics to enable Graphics + Processor acceleration:
+    # devices:
+    #   - /dev/dri:/dev/dri
     mem_limit: "${MEMORY_LIMIT:-6g}"
     read_only: true
     tmpfs:

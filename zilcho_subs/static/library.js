@@ -93,6 +93,9 @@ async function libraryArranged(p){
   if(r.total>r.items.length)note='Showing the best '+r.items.length+' of '+r.total.toLocaleString()+' matches. Type more of the name to narrow it down.';
   if(r.truncated)note+=(note?' ':'')+'This collection has more than '+r.max.toLocaleString()+' files; only the first '+r.max.toLocaleString()+' were searched.';}
  else items=libraryEntries.filter(f=>kindAllows(f,libraryKind));
+ if(typeof renderFolders==='function'){// folders are cards above the list; Hide completed drops finished files
+  if(!searching)items=items.filter(f=>f.kind!=='folder');
+  const before=items.length;if(hideDone)items=items.filter(f=>!fileDone(f));hiddenFiles=before-items.length;renderFolders();}
  const list=libraryArrange(items,{filter:p.filter,sort:p.sort,searching});
  for(const f of list)if(isPickable(f))libraryFileKinds.set(f.path,f.kind);
  return {list,note};}
@@ -105,7 +108,7 @@ async function libraryServer(p){
   return {total:list.length,items:page};}
  catch(e){toast(e.message);return {total:0,items:[]};}}
 
-const libraryList=listView({el:$('#files'),name:'library',placeholder:'Search file names in this collection',noun:['item','items'],
+const libraryList=listView({el:$('#files'),name:'library',placeholder:'Search all folders in this collection',noun:['item','items'],
  filters:()=>[['','All files'],
   ...(libraryKind==='song'?[]:[['v:missing','Videos missing any of your subtitle languages'],...(state?state.settings.target_languages:[]).map(t=>['v:missing:'+t,'Videos missing '+langName(t)+' subtitles']),['v:none','Videos with no subtitles at all'],['v:embedded','Videos with embedded subtitles only']]),
   ...(libraryKind==='video'?[]:[['s:missing','Songs missing lyrics'],['s:plain','Songs missing word-by-word (enhanced) lyrics'],['s:has','Songs with lyrics'],['s:embedded','Songs with embedded lyrics only']]),
@@ -148,7 +151,8 @@ async function browse(){
  if(token!==libraryBrowseToken)return;// the library or folder changed while this was loading
  libraryEntries=mergeEntries(videos,songs);
  $('#browse-up').disabled=!path.split('/').filter(Boolean).length;$('#files-note').hidden=!(videos.truncated||songs.truncated);
- await libraryList.set([]);}
+ await libraryList.set([]);
+ if(typeof loadFolders==='function')loadFolders().catch(e=>toast(e.message));}
 // A new library: forget the folder and any search results from the old one.
 function libraryReload(){librarySearchCache=null;libraryAsked.clear();$('#browse-path').value='';return browse().catch(e=>toast(e.message));}
 function chooseKind(kind){

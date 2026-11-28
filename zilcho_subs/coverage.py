@@ -11,7 +11,9 @@ Queue buttons on the other pages: regenerate stays off for subtitles, so a file
 that's already there is never replaced, and the normal pipeline checks again
 when the job runs.
 """
+import itertools
 import json
+import logging
 import os
 import re
 import threading
@@ -27,7 +29,10 @@ MAX_QUEUE = 5_000     # at most this many jobs per Generate click (the queue hol
 CACHE_SECONDS = 60
 MAX_CACHED = 16       # one saved result per library view
 _cache = {}
+_counting = {}   # view -> lock held while it is being counted
+_tickets = itertools.count()   # orders requests and counts (clocks are too coarse for that)
 _lock = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 def _walk(root, folders):
@@ -67,6 +72,7 @@ def scan(store, root, library=None):
     root = Path(root).resolve()
     targets = list(settings.target_languages)
     videos, songs = [], []
+    unchecked, bad = set(), set()   # videos not looked inside yet / whose check failed
     have = {t: 0 for t in targets}
     truncated = False
     # What's inside files comes from the saved answers only: counting never probes.
@@ -81,6 +87,10 @@ def scan(store, root, library=None):
         relative = path.relative_to(root).as_posix()
         answer = embedded.known(saved, relative, path, now)
         inside["unchecked" if answer is None else "failed" if answer.get("error") else "checked"] += 1
+        if answer is None and settings.skip_existing and path.suffix.lower() in VIDEO:
+            unchecked.add(relative)
+        if answer is not None and answer.get("error"):
+            bad.add(relative)
         if path.suffix.lower() in VIDEO:
             subs = video_status(folder, path.stem, names, [], answer, settings.skip_existing)["subs"]
             videos.append((relative, set(subs)))
@@ -111,24 +121,70 @@ def scan(store, root, library=None):
         "enhanced": share(sum(1 for s in songs if s[2]), len(songs)),
         "_videos": videos,
         "_songs": songs,
+        "_unchecked": unchecked,
+        "_bad": bad,
     }
 
 
-def report(store, root, refresh=False, library=None):
-    """The coverage summary (cached for a minute; refresh=True counts again)."""
+def report(store, root, refresh=False, library=None, stale_ok=False):
+    """The coverage summary. A count is good for a minute; refresh=True counts again now.
+    stale_ok=True answers at once with an older count, marked "updating", and renews it in
+    the background."""
     settings = store.settings()
     folders = library_folders(settings, library)   # unknown library: KeyError, nothing counted
     key = (str(store.config), str(root), json.dumps([library or None, folders, settings.target_languages, settings.skip_existing]))
     with _lock:
         cached = _cache.get(key)
-        if refresh or not cached or time.time() - cached["checked"] > CACHE_SECONDS:
-            cached = scan(store, root, library)
-            for old in [k for k, v in _cache.items() if time.time() - v["checked"] > CACHE_SECONDS]:
-                del _cache[old]
-            while len(_cache) >= MAX_CACHED:
-                del _cache[next(iter(_cache))]
-            _cache[key] = cached
-    return {k: v for k, v in cached.items() if not k.startswith("_")}, cached
+        gate = _counting.setdefault(key, threading.Lock())
+    old = cached is None or time.time() - cached["checked"] > CACHE_SECONDS
+    updating = False
+    if cached and old and stale_ok and not refresh:
+        updating = True
+        if gate.acquire(blocking=False):  # one background count per view
+            threading.Thread(target=_recount, args=(store, root, library, key, gate),
+                             name="folder-count", daemon=True).start()
+    elif refresh or old:
+        asked = next(_tickets)
+        with gate:
+            with _lock:
+                latest = _cache.get(key)
+            if latest and latest["_started"] > asked:
+                cached = latest   # counted by someone else after we asked
+            else:
+                cached = _count(store, root, library, key)
+    public = {k: v for k, v in cached.items() if not k.startswith("_")}
+    if stale_ok:
+        public["updating"] = updating
+    return public, cached
+
+
+def _count(store, root, library, key):
+    started = next(_tickets)
+    data = {**scan(store, root, library), "_started": started}
+    with _lock:
+        _cache.pop(key, None)
+        while len(_cache) >= MAX_CACHED:
+            del _cache[next(iter(_cache))]   # the one counted longest ago
+        _cache[key] = data
+    return data
+
+
+def _recount(store, root, library, key, gate):
+    try:
+        _count(store, root, library, key)
+    except Exception:
+        log.exception("could not count the library in the background")
+    finally:
+        gate.release()
+
+
+def warm(store, root):
+    """At start-up: count every view once, so the first look at the Library is quick."""
+    try:
+        for library in [None, *(l.id for l in store.settings().libraries)]:
+            report(store, root, library=library)
+    except Exception:
+        log.exception("could not count the library at start-up")
 
 
 _inside_lock = threading.Lock()

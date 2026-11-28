@@ -31,7 +31,13 @@ for attempt in range(30):
     except (OSError, urllib.error.URLError):
         time.sleep(1)
 else: raise RuntimeError('Service did not become ready')
-api('/login',{'password':os.environ['ZILCHO_PASSWORD']})
+smoke_user='smokeadmin'; smoke_pw='SmokeTestPass#2026!'
+auth_state=api('/auth/state')
+if auth_state.get('setup_needed'):
+    setup_code=Path('/config/setup-code.txt').read_text(encoding='utf-8').strip()
+    api('/auth/setup',{'code':setup_code,'username':smoke_user,'password':smoke_pw,'email':''})
+else:
+    api('/auth/sign-in',{'username':smoke_user,'password':smoke_pw})
 if sys.argv[1]=='prepare':
     wait(api('/assets',{'kind':'model','model':'tiny'})['id'])
     wait(api('/assets',{'kind':'catalog'})['id'])

@@ -9,17 +9,21 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import __version__
+from . import __version__, about, guard, hardware, whisper_gpu
+from .accounts import Accounts, AuthError, User
+from .api_auth import build_auth_router
 from .core import ALIASES, AUDIO, Store, Settings, Library, MODELS, LANGUAGES, VIDEO, in_folders, leads_to_folders, library_folders, media_path, safe_relative, settings_with_libraries, validate_srt, write_sidecar
+from .notify import Notifier, NotifyError
 from .pipeline import model_ready, installed_packs, reachable_targets, targets_by_source
 from .sounds import sound_model_ready
 from .denoise import model_ready as cleanup_model_ready
 from .runner import Runner
 from . import monitor as library
 from . import embedded, external, jellyfin, mediaserver, library_search
+from . import cpu
 from . import status as file_status
 
 class QueueMove(BaseModel): direction: str = Field(pattern="^(up|down|top|bottom)$")
@@ -78,6 +82,11 @@ class CoverageGenerate(BaseModel):
 class JellyfinTest(BaseModel):
     url: str | None = Field(default=None,max_length=512)
     api_key: str = Field(default='',max_length=256)
+class KeyName(BaseModel):
+    name: str = Field(min_length=1,max_length=60)
+class FolderQueue(BaseModel):
+    paths: list[str] = Field(min_length=1,max_length=500)
+    confirm: bool = False
 class ExternalRequest(BaseModel):
     path: str = Field(max_length=2048)
     languages: list[str] = Field(min_length=1,max_length=8)
@@ -85,21 +94,40 @@ class ExternalRequest(BaseModel):
 
 def create_app(config=None,media=None,password=None,run_workers=True):
     root=Path(media or os.environ.get('ZILCHO_MEDIA','/media')).resolve()
-    password=password if password is not None else os.environ.get('ZILCHO_PASSWORD','')
-    if not 12<=len(password)<=256 or password=='replace-with-your-own-long-password': raise ValueError('Set a unique ZILCHO_PASSWORD of 12–256 characters before starting')
     store=Store(config or os.environ.get('ZILCHO_CONFIG','/config'))
-    salt=secrets.token_bytes(32)
-    derive=lambda value: hashlib.pbkdf2_hmac('sha256',value.encode(),salt,300000)
-    password_hash=derive(password); del password
-    sessions={}; failures={}; key_failures={}; auth_lock=threading.Lock(); runner=Runner(store,root); monitor=library.Monitor(store,root)
+    # Forge-style multi-user accounts and full notification system.
+    accounts_svc=Accounts(store,store.config)
+    notifier=Notifier(store,accounts=accounts_svc.alert_entries)
+    # Legacy single-password login is ONLY enabled when a test explicitly passes password=... in Python.
+    # In real container runs (password=None), ZILCHO_PASSWORD env var is ignored so setup-code accounts apply.
+    legacy_hash=None; legacy_derive=None; legacy_sessions={}; legacy_failures={}
+    if password is not None:
+        if not 12<=len(password)<=256 or password=='replace-with-your-own-long-password':
+            raise ValueError('Set a unique ZILCHO_PASSWORD of 12–256 characters before starting')
+        salt=secrets.token_bytes(32)
+        legacy_derive=lambda value: hashlib.pbkdf2_hmac('sha256',value.encode(),salt,300000)
+        legacy_hash=legacy_derive(password); del password
+    key_failures={}; auth_lock=threading.Lock(); runner=Runner(store,root,notifier=notifier); monitor=library.Monitor(store,root)
     @asynccontextmanager
     async def lifespan(app):
-        if run_workers: runner.start(); monitor.start()
+        if run_workers:
+            if accounts_svc.setup_needed(): accounts_svc.setup_code()
+            notifier.start(); runner.start(); monitor.start()
+            from . import coverage
+            threading.Thread(target=coverage.warm,args=(store,root),name='folder-warm',daemon=True).start()
         yield
-        if run_workers: monitor.stop(); runner.stop()
+        if run_workers: monitor.stop(); runner.stop(); notifier.stop()
     app=FastAPI(title='Zilcho Subs',version=__version__,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.state.store=store; app.state.runner=runner; app.state.monitor=monitor
-    def authenticated(request): return sessions.get(request.cookies.get('zilcho_session',''),0)>time.time()
+    app.state.accounts=accounts_svc; app.state.notify=notifier
+    if legacy_hash is not None:
+        def _legacy_user(request):
+            tok=request.cookies.get('zilcho_session','')
+            if legacy_sessions.get(tok,0)>time.time():
+                return User(id=0,username='admin',name='Admin',role='super',enabled=True)
+            return None
+        app.state.legacy_session_user=_legacy_user
+    def authenticated(request): return guard.authenticate(request) is not None
     def key_refusal(request):
         # None when the key is right; otherwise the answer. Wrong tries are limited per address.
         ip=request.client.host if request.client else 'unknown'; now=time.time()
@@ -111,7 +139,7 @@ def create_app(config=None,media=None,password=None,run_workers=True):
             recent.append(now)
         return JSONResponse({'detail':'The API key was not accepted'},401)
     @app.middleware('http')
-    async def guard(request,call_next):
+    async def guard_middleware(request,call_next):
         # /api/external/ is for other apps: the API key replaces the sign-in and the page-origin rule.
         keyed=request.url.path.startswith('/api/external/')
         if keyed:
@@ -124,11 +152,11 @@ def create_app(config=None,media=None,password=None,run_workers=True):
             try: count=int(length)
             except ValueError: return JSONResponse({'detail':'Invalid Content-Length'},400)
             if not 0<=count<=2_100_000: return JSONResponse({'detail':'Request too large'},413)
-            origin=str(request.base_url).rstrip('/')
-            if not keyed and request.headers.get('origin')!=origin:
+            if not keyed and not guard.same_origin(request):
                 return JSONResponse({'detail':'Request must come from this web interface origin'},403)
-        if not keyed and request.url.path.startswith('/api/') and request.url.path not in ('/api/login','/api/session','/api/health') and not authenticated(request):
-            return JSONResponse({'detail':'Sign in first'},401)
+        if not keyed and request.url.path.startswith('/api/'):
+            denied=guard.check_request(request)
+            if denied: return denied
         response=await call_next(request)
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['X-Frame-Options']='DENY'
@@ -136,6 +164,10 @@ def create_app(config=None,media=None,password=None,run_workers=True):
         response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         response.headers['Cache-Control']='no-store'
         return response
+    @app.exception_handler(AuthError)
+    async def auth_error(_request,error): return JSONResponse({'detail':str(error)},error.status)
+    @app.exception_handler(NotifyError)
+    async def notify_error(_request,error): return JSONResponse({'detail':str(error)},400)
     @app.exception_handler(ValueError)
     async def bad_input(_request,error): return JSONResponse({'detail':str(error)},400)
     @app.exception_handler(KeyError)
@@ -144,36 +176,43 @@ def create_app(config=None,media=None,password=None,run_workers=True):
     async def missing_file(_request,_error): return JSONResponse({'detail':'File not found'},404)
     @app.exception_handler(PermissionError)
     async def permission(_request,_error): return JSONResponse({'detail':'Permission denied; check container UID/GID and mount access'},403)
+    app.include_router(build_auth_router(store,accounts_svc,notifier))
     @app.get('/api/health')
     def health(): return {'status':'ok','version':__version__}
+    @app.get('/api/about')
+    def about_info(): return about.info()
+    @app.get('/api/hardware')
+    def hardware_info(): return hardware.facts()
     @app.get('/api/session')
     def session(request:Request): return {'authenticated':authenticated(request)}
     @app.post('/api/login')
     def login(data:Login,request:Request):
+        if legacy_hash is None: raise HTTPException(410,'Use username and password sign-in at /signin')
         with auth_lock: return login_locked(data,request)
     def login_locked(data,request):
         ip=request.client.host if request.client else 'unknown'; now=time.time()
-        if len(failures)>1000: failures.clear()
-        failures[ip]=[x for x in failures.get(ip,[]) if now-x<60]
-        if len(failures[ip])>=5: raise HTTPException(429,'Too many attempts; wait a minute')
-        if not secrets.compare_digest(derive(data.password),password_hash):
-            failures[ip].append(now); raise HTTPException(401,'Incorrect password')
-        for token in [k for k,v in list(sessions.items()) if v<=now]: del sessions[token]
-        if len(sessions)>=100: sessions.pop(next(iter(sessions)))
-        token=secrets.token_urlsafe(32); sessions[token]=now+43200; failures.pop(ip,None)
+        if len(legacy_failures)>1000: legacy_failures.clear()
+        legacy_failures[ip]=[x for x in legacy_failures.get(ip,[]) if now-x<60]
+        if len(legacy_failures[ip])>=5: raise HTTPException(429,'Too many attempts; wait a minute')
+        if not secrets.compare_digest(legacy_derive(data.password),legacy_hash):
+            legacy_failures[ip].append(now); raise HTTPException(401,'Incorrect password')
+        for token in [k for k,v in list(legacy_sessions.items()) if v<=now]: del legacy_sessions[token]
+        if len(legacy_sessions)>=100: legacy_sessions.pop(next(iter(legacy_sessions)))
+        token=secrets.token_urlsafe(32); legacy_sessions[token]=now+43200; legacy_failures.pop(ip,None)
         response=JSONResponse({'ok':True}); response.set_cookie('zilcho_session',token,max_age=43200,httponly=True,samesite='strict',secure=request.url.scheme=='https')
         return response
     @app.post('/api/logout')
     def logout(request:Request):
-        sessions.pop(request.cookies.get('zilcho_session',''),None)
-        response=JSONResponse({'ok':True}); response.delete_cookie('zilcho_session'); return response
+        legacy_sessions.pop(request.cookies.get('zilcho_session',''),None)
+        accounts_svc.sign_out(guard.token_of(request))
+        response=JSONResponse({'ok':True}); response.delete_cookie('zilcho_session'); response.delete_cookie(guard.COOKIE,path='/'); return response
     # ----- API key (managed while signed in) and what it allows -----
     @app.get('/api/api-key')
-    def api_key_info(): return external.info(store)
+    def api_key_list(): return external.listing(store)
     @app.post('/api/api-key')
-    def api_key_create(): return {'key':external.create(store),**external.info(store)}
-    @app.delete('/api/api-key')
-    def api_key_remove(): external.remove(store); return external.info(store)
+    def api_key_create(data:KeyName): return {**external.create(store,data.name),**external.listing(store)}
+    @app.delete('/api/api-key/{number}')
+    def api_key_remove(number:str): external.remove(store,number); return external.listing(store)
     @app.get('/api/external/status')
     def external_status(): return {'app':'Zilcho Subs','version':__version__}
     @app.post('/api/external/subtitles')
@@ -182,9 +221,9 @@ def create_app(config=None,media=None,password=None,run_workers=True):
     def external_job(id:str): return external.job_state(store,id)
     @app.get('/api/state')
     def state():
-        catalog=store.config/'catalog.json'; packs=installed_packs(store.config)
-        return {'version':__version__,'settings':store.settings().model_dump(),'jobs':store.jobs(),'archived_count':store.archived_count(),
-            'models':[{'name':m,'installed':model_ready(store.config,m)} for m in MODELS],
+        catalog=store.config/'catalog.json'; packs=installed_packs(store.config); hw=hardware.facts()
+        return {'version':__version__,'cpu':hw['cpu'],'hardware':hw,'settings':store.settings().model_dump(),'jobs':store.jobs(),'archived_count':store.archived_count(),
+            'models':[{'name':m,'installed':model_ready(store.config,m),'gpu_installed':whisper_gpu.ggml_ready(store.config,m)} for m in MODELS],
             'sound_model':sound_model_ready(store.config),
             'cleanup_model':cleanup_model_ready(store.config),
             'packs':packs,'targets_by_source':targets_by_source(packs,LANGUAGES),'catalog':json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() else [],
@@ -528,7 +567,7 @@ def create_app(config=None,media=None,password=None,run_workers=True):
     @app.post('/api/assets')
     def assets(data:Asset):
         import re
-        if data.kind not in ('model','remove_model','sound_model','remove_sound_model','cleanup_model','remove_cleanup_model','catalog','pack','remove_pack'): raise ValueError('Unknown asset action')
+        if data.kind not in ('model','gpu_model','remove_model','sound_model','remove_sound_model','cleanup_model','remove_cleanup_model','catalog','pack','remove_pack'): raise ValueError('Unknown asset action')
         if data.model not in MODELS: raise ValueError('Invalid model')
         if data.kind in ('pack','remove_pack'):
             if any(not re.fullmatch(r'[a-z]{2,3}(?:_[A-Z]{2})?',x) for x in (data.source,data.target)): raise ValueError('Choose a valid language pair')
@@ -546,6 +585,16 @@ def create_app(config=None,media=None,password=None,run_workers=True):
     def quality_overview(limit:int=50,offset:int=0,lib:str=Query('',alias='library')):
         from . import quality
         return quality.overview(store,root,limit,offset,visible_folders(lib))
+    @app.get('/api/library/folders')
+    def folder_overview(path:str='',refresh:bool=False,lib:str=Query('',alias='library')):
+        from . import folders
+        visible_folders(lib)  # unknown library: 404
+        return folders.overview(store,root,path,lib or None,refresh)
+    @app.post('/api/library/folders/queue')
+    def folder_queue(data:FolderQueue,lib:str=Query('',alias='library')):
+        from . import folders
+        visible_folders(lib)
+        return folders.queue(store,root,data.paths,lib or None,data.confirm)
     @app.get('/api/coverage')
     def coverage_report(refresh:bool=False,lib:str=Query('',alias='library')):
         from . import coverage
@@ -588,6 +637,8 @@ def create_app(config=None,media=None,password=None,run_workers=True):
         return {'ok':True,'path':relative}
     static=Path(__file__).parent/'static'
     @app.get('/')
-    def index(): return FileResponse(static/'index.html')
+    def index(): return HTMLResponse((static/'index.html').read_text(encoding='utf-8').replace('__VERSION__',__version__))
+    @app.get('/signin')
+    def signin_page(): return HTMLResponse((static/'signin.html').read_text(encoding='utf-8').replace('__VERSION__',__version__))
     app.mount('/static',StaticFiles(directory=static),name='static')
     return app

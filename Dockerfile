@@ -1,4 +1,4 @@
-ARG PYTHON_BASE=python:3.11-slim-bookworm@sha256:a83ba18aef0f865b1a4a611c2cf460fe446f2795673bbb9fe43be570439e3b39
+ARG PYTHON_BASE=python:3.11-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 FROM ${PYTHON_BASE} AS native-builder
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake pkg-config libopenblas-dev git gnupg ca-certificates xz-utils && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir 'setuptools>=77' wheel 'cython>=3.1,<4' pybind11 meson-python meson ninja
@@ -7,15 +7,24 @@ RUN python /build/collect_licenses.py /release-sources/build-dependency-notices
 COPY tools/fetch_native_sources.py /build/fetch_native_sources.py
 COPY third_party/native-lock.json /build/native-lock.json
 COPY docker/build-native.sh /build/build-native.sh
-RUN bash /build/build-native.sh
+RUN sed -i 's/\r$//' /build/build-native.sh && bash /build/build-native.sh
+
+FROM ${PYTHON_BASE} AS whisper-builder
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake pkg-config libvulkan-dev glslc glslang-tools spirv-headers git ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY third_party/native-lock.json /build/native-lock.json
+COPY docker/build-whisper.sh /build/build-whisper.sh
+RUN sed -i 's/\r$//' /build/build-whisper.sh && bash /build/build-whisper.sh
 
 FROM scratch AS native-sources
 COPY --from=native-builder /release-sources /
+COPY --from=whisper-builder /release-sources/whisper /native
+COPY --from=whisper-builder /release-sources/build /build
 
 FROM ${PYTHON_BASE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ZILCHO_CONFIG=/config ZILCHO_MEDIA=/media ZILCHO_BIND=0.0.0.0 ZILCHO_PORT=8765 HOME=/config PATH=/opt/zilcho-native/bin:$PATH LD_LIBRARY_PATH=/opt/zilcho-native/lib
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopenblas0-pthread libgomp1 gosu ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopenblas0-pthread libgomp1 libvulkan1 mesa-vulkan-drivers vulkan-tools gosu ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=native-builder /opt/zilcho-native /opt/zilcho-native
+COPY --from=whisper-builder /opt/zilcho-whisper/bin/whisper-cli /opt/zilcho-native/bin/whisper-cli
 COPY --from=native-builder /wheels /wheels
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
@@ -25,6 +34,7 @@ RUN pip install --no-cache-dir /wheels/*.whl && pip install --no-cache-dir '.[in
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/zilcho-subs/
 COPY third_party/upstream-notices /usr/share/zilcho-subs/upstream-notices
 COPY --from=native-builder /release-sources/build /usr/share/zilcho-subs/native-build
+COPY --from=whisper-builder /release-sources/build /usr/share/zilcho-subs/native-build
 COPY --from=native-builder /release-sources/build-dependency-notices /usr/share/zilcho-subs/build-dependency-notices
 COPY tools/collect_licenses.py /usr/local/lib/zilcho-subs-collect-licenses.py
 RUN python /usr/local/lib/zilcho-subs-collect-licenses.py /usr/share/zilcho-subs/dependencies && mv /tmp/app-install.json /usr/share/zilcho-subs/

@@ -109,21 +109,64 @@ class WholeCue:
 
 class LocalEngine:
     def __init__(self, config): self.config=config; self.translators={}; self.checkpoint=None
+    def _build_models(self, settings):
+        """Return (cpu_model, gpu_model) according to processing_mode, hardware, and worker slot."""
+        from faster_whisper import WhisperModel
+        from . import hardware, whisper_gpu
+        hw=hardware.facts()
+        slot=os.environ.get("ZILCHO_WORKER_DEVICE","").strip().lower()
+        mode=slot if slot in ("gpu","cpu") else getattr(settings,"processing_mode","hybrid")
+        gpu_model=None
+        want_gpu=mode in ("hybrid","gpu") and hw.get("gpu_ready")
+        if want_gpu:
+            backend=hw.get("gpu_backend")
+            if backend=="cuda":
+                try:
+                    gpu_model=WhisperModel(str(self.config/"models"/settings.model),device="cuda",compute_type="float16",num_workers=1,local_files_only=True)
+                except Exception:
+                    gpu_model=None
+            elif backend=="vulkan" and whisper_gpu.ggml_ready(self.config,settings.model):
+                try:
+                    gpu_model=whisper_gpu.WhisperCppModel(whisper_gpu.ggml_path(self.config,settings.model),model_name=settings.model,threads=max(1,min(2,settings.cpu_threads)),use_gpu=True)
+                except Exception:
+                    gpu_model=None
+        cpu_model=None
+        if mode!="gpu" or gpu_model is None:
+            # Always keep a CPU model ready for cpu/hybrid modes, and as automatic fallback if GPU fails.
+            cpu_model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
+        elif gpu_model is not None:
+            # In gpu-only mode, build CPU fallback lazily only if needed? Keeping it ready is light only on demand; pass cpu_model=None unless needed.
+            cpu_model=None
+        return cpu_model, gpu_model
     def speech(self,audio,settings,task,progress):
         if not model_ready(self.config, settings.model): raise ValueError("Download the selected speech model from Models before processing")
-        from faster_whisper import WhisperModel
-        model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
         from faster_whisper.audio import decode_audio
         from faster_whisper.vad import get_speech_timestamps
         from .timing import recognize_utterances
-        return recognize_utterances(model,decode_audio(str(audio),sampling_rate=16000),settings,task,progress,get_speech_timestamps,checkpoint=self.checkpoint)
+        cpu_model, gpu_model=self._build_models(settings)
+        decoded=decode_audio(str(audio),sampling_rate=16000)
+        try:
+            return recognize_utterances(cpu_model,decoded,settings,task,progress,get_speech_timestamps,checkpoint=self.checkpoint,gpu_model=gpu_model)
+        except Exception:
+            if gpu_model is not None and cpu_model is None:
+                from faster_whisper import WhisperModel
+                fallback=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
+                return recognize_utterances(fallback,decoded,settings,task,progress,get_speech_timestamps,checkpoint=self.checkpoint,gpu_model=None)
+            raise
     def lyrics(self,audio,settings,language,progress):
         if not model_ready(self.config, settings.model): raise ValueError("Download the selected speech model from Speech models before making lyrics")
-        from faster_whisper import WhisperModel
         from faster_whisper.audio import decode_audio
         from .lyrics import recognize_lyrics
-        model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
-        return recognize_lyrics(model,decode_audio(str(audio),sampling_rate=16000),language,progress)
+        cpu_model, gpu_model=self._build_models(settings)
+        decoded=decode_audio(str(audio),sampling_rate=16000)
+        if gpu_model is not None:
+            try:
+                return recognize_lyrics(gpu_model,decoded,language,progress)
+            except Exception:
+                if cpu_model is None:
+                    from faster_whisper import WhisperModel
+                    cpu_model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
+        return recognize_lyrics(cpu_model,decoded,language,progress)
     def clean(self,audio48,destination,settings,progress):
         """Dialogue cleanup (DeepFilterNet3) on 48 kHz audio, written as 16 kHz for speech recognition."""
         from .denoise import DialogueCleanup, clean_file
@@ -153,9 +196,10 @@ class LocalEngine:
 
 def process_subtitle(store, job, media_root, engine=None, probe_fn=probe, extract_fn=extract):
     spec=job["spec"]
-    # A job keeps the settings it was queued with, except CPU threads: that only
-    # changes speed, so the current value applies whenever a job starts or resumes.
-    settings=Settings.model_validate({**spec["settings"],"cpu_threads":store.settings().cpu_threads})
+    # A job keeps the settings it was queued with, except CPU threads and processing mode:
+    # those only change speed/hardware, so current values apply whenever a job starts or resumes.
+    live=store.settings()
+    settings=Settings.model_validate({**spec["settings"],"cpu_threads":live.cpu_threads,"processing_mode":live.processing_mode})
     local_environment(store.config, threads=settings.cpu_threads)
     media=media_path(media_root,spec["path"],file=True); fingerprint=(media.stat().st_size,media.stat().st_mtime_ns)
     def progress(stage,value):
@@ -343,6 +387,18 @@ def process_asset(store, job):
                 (staged/"ready.json").write_text(json.dumps({"model":name,"installed":time.time()}))
                 if destination.exists(): raise ValueError("An incomplete model directory exists; remove it before reinstalling")
                 staged.rename(destination)
+        from . import hardware, whisper_gpu
+        if hardware.facts().get("gpu_backend")=="vulkan" and not whisper_gpu.ggml_ready(store.config,name):
+            store.update(job["id"],stage="Downloading matching GPU model")
+            with tempfile.TemporaryDirectory(prefix=job["id"]+"-gpu-",dir=store.config/"work") as work:
+                whisper_gpu.download_ggml_model(store.config,name,Path(work))
+    elif kind=="gpu_model":
+        from . import whisper_gpu
+        name=spec["model"]
+        if name not in MODELS: raise ValueError("Invalid model")
+        if not whisper_gpu.ggml_ready(store.config,name):
+            with tempfile.TemporaryDirectory(prefix=job["id"]+"-gpu-",dir=store.config/"work") as work:
+                whisper_gpu.download_ggml_model(store.config,name,Path(work))
     elif kind=="sound_model":
         from .sounds import download_sound_model, sound_model_ready
         if not sound_model_ready(store.config):
@@ -368,6 +424,8 @@ def process_asset(store, job):
         path=store.config/"models"/spec["model"]
         if path.is_symlink(): raise ValueError("Unexpected symlink")
         if path.exists(): shutil.rmtree(path)
+        from . import whisper_gpu
+        whisper_gpu.remove_ggml_model(store.config,spec["model"])
     elif kind in ("catalog","pack","remove_pack"):
         from . import local_packs
         if kind=="catalog":

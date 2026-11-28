@@ -6,7 +6,7 @@ from test_api import client, login  # noqa: F401  (fixtures)
 
 def make_key(c):
     login(c)
-    key = c.post('/api/api-key', json={}).json()['key']
+    key = c.post('/api/api-key', json={'name': 'Zilcho Forge'}).json()['key']
     c.post('/api/logout', json={})
     del c.headers['Origin']  # another app is not a web page
     return key
@@ -19,22 +19,65 @@ def media(c):
     return root
 
 
-def test_managing_the_key_needs_the_sign_in(client):
+def opens(c, key):
+    return c.get('/api/external/status', headers={'X-Api-Key': key}).status_code == 200
+
+
+def test_managing_keys_needs_the_sign_in(client):
     assert client.get('/api/api-key').status_code == 401
-    assert client.post('/api/api-key', json={}).status_code == 401
+    assert client.post('/api/api-key', json={'name': 'x'}).status_code == 401
+    assert client.delete('/api/api-key/abc').status_code == 401
+
+
+def test_each_key_has_a_name_and_is_never_saved_readably(client):
     login(client)
-    assert client.get('/api/api-key').json() == {'exists': False, 'created': None}
-    first = client.post('/api/api-key', json={}).json()['key']
-    assert first.startswith('zsk_') and len(first) > 30
+    assert client.get('/api/api-key').json() == {'keys': []}
+    first = client.post('/api/api-key', json={'name': '  Forge on the server  '}).json()
+    second = client.post('/api/api-key', json={'name': 'Laptop'}).json()
+    assert first['key'].startswith('zsk_') and len(first['key']) > 30
+    assert second['key'] != first['key']
+    listed = client.get('/api/api-key').json()['keys']
+    assert [k['name'] for k in listed] == ['Forge on the server', 'Laptop']
+    assert all(set(k) == {'id', 'name', 'created'} for k in listed)
     saved = (client.app.state.store.config / 'api_key.json').read_text(encoding='utf-8')
-    assert first not in saved and set(json.loads(saved)) == {'hash', 'created'}
-    assert 'key' not in client.get('/api/api-key').json()
-    second = client.post('/api/api-key', json={}).json()['key']
-    assert second != first
-    head = {'X-Api-Key': first}
-    assert client.get('/api/external/status', headers=head).status_code == 401
-    assert client.delete('/api/api-key').json()['exists'] is False
-    assert client.get('/api/external/status', headers={'X-Api-Key': second}).status_code == 401
+    assert first['key'] not in saved and second['key'] not in saved
+    assert opens(client, first['key']) and opens(client, second['key'])
+
+
+def test_removing_one_key_leaves_the_others(client):
+    login(client)
+    first = client.post('/api/api-key', json={'name': 'One'}).json()
+    second = client.post('/api/api-key', json={'name': 'Two'}).json()
+    left = client.delete('/api/api-key/' + first['id']).json()['keys']
+    assert [k['name'] for k in left] == ['Two']
+    assert not opens(client, first['key']) and opens(client, second['key'])
+    assert client.delete('/api/api-key/' + first['id']).status_code == 404
+
+
+def test_names_are_needed_and_the_list_has_an_end(client):
+    login(client)
+    for bad in ('', '   ', 'x' * 61, 'two\nlines'):
+        assert client.post('/api/api-key', json={'name': bad}).status_code in (400, 422), bad
+    client.post('/api/api-key', json={'name': 'Same'})
+    assert client.post('/api/api-key', json={'name': 'same'}).status_code == 400
+    for n in range(19):
+        assert client.post('/api/api-key', json={'name': f'key {n}'}).status_code == 200
+    assert client.post('/api/api-key', json={'name': 'one too many'}).status_code == 400
+
+
+def test_a_key_made_by_0_16_keeps_working(client):
+    import hashlib
+    old = 'zsk_' + 'a' * 40
+    (client.app.state.store.config / 'api_key.json').write_text(json.dumps(
+        {'hash': hashlib.sha256(old.encode()).hexdigest(), 'created': 5.0}), encoding='utf-8')
+    login(client)
+    assert opens(client, old)
+    listed = client.get('/api/api-key').json()['keys']
+    assert [(k['name'], k['created']) for k in listed] == [('Earlier key', 5.0)]
+    client.post('/api/api-key', json={'name': 'New'})
+    assert opens(client, old)
+    assert client.delete('/api/api-key/' + listed[0]['id']).status_code == 200
+    assert not opens(client, old)
 
 
 def test_the_key_opens_only_the_external_calls(client):

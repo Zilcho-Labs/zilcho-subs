@@ -4,6 +4,47 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.0.0 (November 28, 2026)
+
+- **First major release (`1.0.0`).**
+- **GPL-3.0-or-later licence & About dialog.** Zilcho Subs is now licensed under the GNU General
+  Public License v3.0 or later, with a footer **About & Licences** dialog showing the licence,
+  third-party notices, and FFmpeg build details.
+- **Accounts, roles, two-step codes & notifications.** Replaces the single environment-variable
+  password with full accounts: one-time setup code for the Super Admin, Admin and User roles,
+  strong password rules with a live strength meter, two-step authenticator codes with backup codes,
+  forgot-password reset links, and full email + messaging notifications (via Apprise). Existing API
+  keys for Zilcho Forge continue working.
+- **Graphics + Processor acceleration.** Detects Vulkan-capable graphics (Intel built-in graphics,
+  Intel Arc, AMD, NVIDIA via `/dev/dri`) and lets you choose **Graphics + Processor together**
+  (team up on one video at a time — default when graphics is available — or run 2 jobs in
+  parallel: 1 GPU + 1 CPU), **Graphics only**, or **Processor only**, with automatic fallback to
+  the processor if graphics is unavailable.
+- **Decluttered interface.** Streamlined 7-tab layout, collapsible quick-options bar and search box
+  above the glowing folders, clickable colour legend filters, combined Models & Languages tab,
+  History & Quality tab, and Settings category filter buttons in a unified ocean-navy and teal
+  glass theme.
+
+## 0.17.1 (November 27, 2026)
+
+- **Faster folder colours.** The Library shows the last count at once and renews it in the
+  background, and counts once when the app starts. Cards say **Counting…** until the first
+  count is in.
+
+## 0.17.0 (November 27, 2026)
+
+- **New layout:** a top bar with your numbers, tabs across the top, and the queue beside the
+  page. The Library opens first.
+- **Folder cards** coloured by what is done, with **Hide completed**.
+- **Make subtitles & lyrics** for whole folders: you are told how many before they are queued.
+- **CPU threads:** new installs no longer limit the processor. Settings lists every number
+  your server offers and starts on the recommended one (half, from four threads up). Older
+  installs: remove `--cpus=2` from Extra Parameters.
+- The Library's typed-path box is gone: use the folder cards and **Back**. The search box
+  below looks through every folder of the chosen collection.
+- **Named API keys:** make one per app, copy it when it is made, and delete the ones you no
+  longer want. Keys are still not saved. A key made earlier keeps working.
+
 ## 0.16.1 (November 27, 2026)
 
 - **New icon:** the teal ZL icon with the glowing border.

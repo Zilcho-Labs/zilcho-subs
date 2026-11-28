@@ -214,7 +214,7 @@ class SpeechCheckpoint:
         temp.write_text(json.dumps(dict(state,key=self.key),ensure_ascii=False),encoding='utf-8');temp.replace(self.path)
 
 
-def recognize_utterances(model,audio,settings,task,progress,get_intervals,checkpoint=None):
+def recognize_utterances(model,audio,settings,task,progress,get_intervals,checkpoint=None,gpu_model=None):
     intervals=get_intervals(audio,max_speech_duration_s=MAX_UTTERANCE,min_silence_duration_ms=400,min_speech_duration_ms=100,speech_pad_ms=150)
     if not intervals:raise ValueError('No speech detected; no subtitle file was written')
     saved=checkpoint.load() if checkpoint else None
@@ -226,7 +226,15 @@ def recognize_utterances(model,audio,settings,task,progress,get_intervals,checkp
         # Detect from speech, rather than a potentially silent opening. Decode all
         # later utterances with that same source language; do not re-detect each line.
         first=intervals[0]['start'];last=min(len(audio),first+30*SAMPLE_RATE)
-        language=model.detect_language(audio=audio[first:last])[0]
+        detector=gpu_model or model
+        try:
+            language=detector.detect_language(audio=audio[first:last])[0]
+        except Exception:
+            if gpu_model is not None and model is not None:
+                gpu_model=None
+                language=model.detect_language(audio=audio[first:last])[0]
+            else:
+                raise
     actual_task='transcribe' if language=='en' and task=='translate' else task
     completed=int(saved['completed']) if saved else 0
     if not 0<=completed<=len(intervals):raise ValueError('Invalid speech checkpoint')
@@ -238,15 +246,83 @@ def recognize_utterances(model,audio,settings,task,progress,get_intervals,checkp
         if checkpoint:checkpoint.save({'completed':done,'segments':result,'language':language,'task':task,'samples':len(audio),'intervals':intervals,
             **({'confidence':sure} if known else {})})
     save(completed)
+
+    # Validate intervals up front before dispatching to sequential or hybrid GPU+CPU workers.
+    prev_end=previous
+    for index in range(completed,len(intervals)):
+        a,b=int(intervals[index]['start']),int(intervals[index]['end'])
+        if not 0<=a<b<=len(audio) or a<prev_end or (b-a)/SAMPLE_RATE>MAX_UTTERANCE+1:
+            raise ValueError('Speech detector returned invalid or unbounded intervals')
+        prev_end=b
+
+    if gpu_model is not None and model is not None and len(intervals)-completed>1:
+        # Hybrid GPU + Processor team-up: both pull utterances dynamically from one queue,
+        # so whichever finishes first grabs the next phrase. Checkpoints advance in order.
+        import queue as _q, threading as _t
+        from .whisper_gpu import GpuUnavailableError
+        pending=_q.Queue()
+        for idx in range(completed,len(intervals)): pending.put(idx)
+        done_map={}; lock=_t.Lock(); stop_err=[]; next_commit=completed
+
+        def run_one(engine_model, is_gpu):
+            nonlocal next_commit
+            while True:
+                if stop_err: return
+                try: idx=pending.get_nowait()
+                except _q.Empty: return
+                a,b=int(intervals[idx]['start']),int(intervals[idx]['end'])
+                try:
+                    segs,_=engine_model.transcribe(audio[a:b],language=language,task=actual_task,vad_filter=False,
+                        word_timestamps=actual_task=='transcribe',condition_on_previous_text=False,beam_size=5)
+                    segs=list(segs)
+                except GpuUnavailableError:
+                    if is_gpu:
+                        pending.put(idx)  # let the CPU worker finish this phrase and all remaining ones
+                        return
+                    with lock: stop_err.append(RuntimeError('Speech model failed'))
+                    return
+                except Exception as exc:
+                    with lock: stop_err.append(exc)
+                    return
+                cues=speech_cues(segs,a/SAMPLE_RATE,b/SAMPLE_RATE,actual_task)
+                tot,cnt=confidence_totals(segs)
+                with lock:
+                    done_map[idx]=(cues,tot,cnt,b)
+                    while next_commit in done_map:
+                        c,t_val,c_val,end_sample=done_map.pop(next_commit)
+                        result.extend(c); sure[0]+=t_val; sure[1]+=c_val
+                        next_commit+=1
+                        save(next_commit)
+                        try: progress(end_sample/SAMPLE_RATE)
+                        except BaseException as exc:
+                            stop_err.append(exc); return
+
+        t_gpu=_t.Thread(target=run_one,args=(gpu_model,True),name='speech-gpu',daemon=True)
+        t_cpu=_t.Thread(target=run_one,args=(model,False),name='speech-cpu',daemon=True)
+        t_gpu.start(); t_cpu.start()
+        t_gpu.join(); t_cpu.join()
+        if stop_err: raise stop_err[0]
+        return {'language':language,'segments':result,'timing_strategy':TIMING_VERSION,
+            'alignment':'source words / speech-envelope translation','speech_interval_count':len(intervals),
+            'confidence':round(sure[0]/sure[1],4) if known and sure[1] else None}
+
+    active_model=gpu_model or model
     for index in range(completed,len(intervals)):
         interval=intervals[index]
         a,b=int(interval['start']),int(interval['end'])
-        if not 0<=a<b<=len(audio) or a<previous or (b-a)/SAMPLE_RATE>MAX_UTTERANCE+1:
-            raise ValueError('Speech detector returned invalid or unbounded intervals')
         progress(a/SAMPLE_RATE)
-        segments,_=model.transcribe(audio[a:b],language=language,task=actual_task,vad_filter=False,
-            word_timestamps=actual_task=='transcribe',condition_on_previous_text=False,beam_size=5)
-        segments=list(segments)
+        try:
+            segments,_=active_model.transcribe(audio[a:b],language=language,task=actual_task,vad_filter=False,
+                word_timestamps=actual_task=='transcribe',condition_on_previous_text=False,beam_size=5)
+            segments=list(segments)
+        except Exception:
+            if gpu_model is not None and model is not None and active_model is gpu_model:
+                active_model=model
+                segments,_=active_model.transcribe(audio[a:b],language=language,task=actual_task,vad_filter=False,
+                    word_timestamps=actual_task=='transcribe',condition_on_previous_text=False,beam_size=5)
+                segments=list(segments)
+            else:
+                raise
         result.extend(speech_cues(segments,a/SAMPLE_RATE,b/SAMPLE_RATE,actual_task))
         total,count=confidence_totals(segments);sure=[sure[0]+total,sure[1]+count]
         previous=b;save(index+1);progress(b/SAMPLE_RATE)

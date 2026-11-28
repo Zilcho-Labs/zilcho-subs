@@ -17,8 +17,9 @@ function when(seconds){const d=Math.round(Math.abs(seconds));if(d<60)return d+' 
 function plural(n,one,many){return n+' '+(n===1?one:many);}
 
 function renderMonitorBadge(sum){
- const badge=$('#monitor-badge');badge.hidden=false;badge.dataset.status=sum.status;
+ const badge=$('#monitor-badge');badge.dataset.status=sum.status;
  const results=[];if(sum.generated)results.push(plural(sum.generated,'item','items')+' generated');if(sum.failed)results.push(sum.failed+' failed');
+ badge.hidden=!(results.length||sum.failed>0||sum.status==='scanning'||sum.status==='watching');
  badge.classList.toggle('alert',sum.failed>0);badge.classList.toggle('news',results.length>0);
  $('#monitor-line').textContent=results.length?results.join(', '):MONITOR_LINES[sum.status];
  // The always-visible line: what's missing, what's waiting in the queue, when it last looked.

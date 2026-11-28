@@ -30,15 +30,15 @@ jobs:
         run: |
           mkdir -p /tmp/subs-media
           sudo chown 99:100 /tmp/subs-media
-          docker run -d --name subs-check --cpus=2 --memory=6g --read-only --tmpfs /tmp:size=256m --security-opt=no-new-privileges --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID -e ZILCHO_PASSWORD=ci-only-synthetic-password -p 127.0.0.1:8765:8765 -v /tmp/subs-media:/media:rw -v subs-check-config:/config zilcho-subs:check
+          docker run -d --name subs-check --cpus=2 --memory=6g --read-only --tmpfs /tmp:size=256m --security-opt=no-new-privileges --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID -p 127.0.0.1:8765:8765 -v /tmp/subs-media:/media:rw -v subs-check-config:/config zilcho-subs:check
           for attempt in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8765/api/health; then break; fi
             sleep 2
           done
           curl -fsS http://127.0.0.1:8765/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/state)" = 401
-          docker exec subs-check sh -c 'test "$(stat -c %u /config/queue.sqlite3)" = 99'
-          docker exec --user 99:100 subs-check python -c "import faster_whisper, zilcho_subs.local_packs"
+          docker exec subs-check sh -c 'test "$(stat -c %u /config/queue.sqlite3)" = 99 && test -s /config/setup-code.txt'
+          docker exec --user 99:100 subs-check python -c "import faster_whisper, zilcho_subs.local_packs, shutil; assert shutil.which('whisper-cli')"
           docker stop subs-check
       - name: Real engines work with network disconnected
         run: |

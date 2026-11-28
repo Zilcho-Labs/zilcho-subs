@@ -1,13 +1,14 @@
 # Third-party notices and acknowledgements
 
-Zilcho Subs is developed by Zilcho Labs. Zilcho's own code is licensed under MIT; see LICENSE. That license does not replace any third-party license. Upstream authors retain their copyright and credit. The application has an About & credits page with local copies of primary license texts and upstream links.
+Zilcho Subs is developed by Zilcho Labs. Zilcho's own code is licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later); see LICENSE. That license does not replace any third-party license. Upstream authors retain their copyright and credit. The application has an About & Licences dialog in the footer with local copies of primary license texts, third-party notices, and FFmpeg build details.
 
 ## Primary components
 
 | Component / author | Purpose | License reference |
 |---|---|---|
 | OpenAI Whisper / OpenAI | Original speech model family and research | [MIT](zilcho_subs/static/licenses/whisper.txt), [upstream](https://github.com/openai/whisper) |
-| faster-whisper 1.2.1 / SYSTRAN | Local Whisper inference | [MIT](zilcho_subs/static/licenses/faster-whisper.txt), [upstream version](https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1) |
+| faster-whisper 1.2.1 / SYSTRAN | Local CPU Whisper inference | [MIT](zilcho_subs/static/licenses/faster-whisper.txt), [upstream version](https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1) |
+| whisper.cpp / Georgi Gerganov and contributors | Optional Vulkan GPU/CPU Whisper inference | MIT, [upstream](https://github.com/ggml-org/whisper.cpp) |
 | CTranslate2 / SYSTRAN and OpenNMT authors | Speech and translation inference runtime | [MIT](zilcho_subs/static/licenses/ctranslate2.txt), [upstream](https://github.com/OpenNMT/CTranslate2) |
 | Argos Translate 1.11.0 / Argos Open Technologies, LLC | Compatible packs and adapted whole-cue algorithm (full runtime not installed) | [MIT option](zilcho_subs/static/licenses/argos-translate.txt), [upstream version](https://github.com/argosopentech/argos-translate/tree/v1.11.0) |
 | FFmpeg 8.1.3 / FFmpeg contributors | Media inspection and audio extraction, dynamically linked with PyAV | [LGPL-2.1-or-later](https://ffmpeg.org/legal.html) for the controlled container build; full source, configuration and license texts accompany the paired release materials |
@@ -18,6 +19,8 @@ Zilcho Subs is developed by Zilcho Labs. Zilcho's own code is licensed under MIT
 | Rico Sennrich; copyright Joerg Tiedemann (2004–2020) | Vendored legacy BPE implementation from Argos 1.11.0 | [MIT](zilcho_subs/static/licenses/argos-bpe.txt); full original header retained in zilcho_subs/vendor/argos_bpe.py |
 | FastAPI / Sebastian Ramirez and contributors | Web API | [MIT](zilcho_subs/static/licenses/fastapi.txt), [upstream](https://github.com/fastapi/fastapi) |
 | Uvicorn / Encode OSS Ltd and contributors | Application server | [BSD-3-Clause](zilcho_subs/static/licenses/uvicorn.txt), [upstream](https://github.com/encode/uvicorn) |
+| Apprise / Chris Caron and contributors | Optional notification delivery (Discord, Telegram, ntfy, Pushover, webhooks, etc.) | BSD-2-Clause, [upstream](https://github.com/caronc/apprise) |
+| Segno / Lars Heuer | Local QR code generation for two-step authenticator setup | BSD-3-Clause, [upstream](https://github.com/heuer/segno) |
 
 These are the main visible components, not the entire dependency tree. Python, PyAV, NumPy, tokenizers, ONNX Runtime, text processing libraries, C/C++ runtime libraries, Debian packages and transitive dependencies also retain their own notices and terms. For unpinned dependencies the installed release inventory takes precedence over this high-level table. Verify bundled upstream license texts against installed versions before public release.
 

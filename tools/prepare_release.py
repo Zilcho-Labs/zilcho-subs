@@ -64,11 +64,10 @@ def validate_onnx_source(native,python_sources):
 
 
 def candidate_smoke(image,name):
-    password='ci-'+os.urandom(24).hex(); env=os.environ.copy(); env['ZILCHO_PASSWORD']=password
     # Volumes are ephemeral runner-only data, never user media. No port is published.
     run(['docker','run','-d','--name',name,'--read-only','--tmpfs','/tmp:size=128m','--cpus=2','--memory=6g',
-        '-e','ZILCHO_PASSWORD','-v',name+'-config:/config','-v',name+'-media:/media',image],env=env)
-    probe='''import urllib.request,urllib.error,time,json,http.cookiejar,os
+        '-v',name+'-config:/config','-v',name+'-media:/media',image])
+    probe='''import urllib.request,urllib.error,time,json,http.cookiejar,pathlib
 base='http://127.0.0.1:8765'
 for i in range(30):
     try: urllib.request.urlopen(base+'/api/health',timeout=2); break
@@ -76,14 +75,17 @@ for i in range(30):
 else: raise RuntimeError('Candidate did not start')
 try: urllib.request.urlopen(base+'/api/state'); raise AssertionError('Unauthenticated state was exposed')
 except urllib.error.HTTPError as error: assert error.code==401
+code=pathlib.Path('/config/setup-code.txt').read_text(encoding='utf-8').strip()
 opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-request=urllib.request.Request(base+'/api/login',data=json.dumps({'password':os.environ['ZILCHO_PASSWORD']}).encode(),headers={'Origin':base,'Content-Type':'application/json'})
+request=urllib.request.Request(base+'/api/auth/setup',data=json.dumps({'code':code,'username':'releasecheck','password':'Smoke-Release-Check!94'}).encode(),headers={'Origin':base,'Content-Type':'application/json'})
 assert opener.open(request).status==200
 assert json.load(opener.open(base+'/api/state'))['version']=='__APP_VERSION__'
 print('Final candidate startup/authentication verified')
 '''.replace('__APP_VERSION__',app_version())
     try: run(['docker','exec','-i','--user','99:100',name,'python','-'],input=probe,text=True)
-    finally: run(['docker','stop',name]); run(['docker','rm',name])
+    finally:
+        run(['docker','stop',name]); run(['docker','rm',name])
+        subprocess.run(['docker','volume','rm',name+'-config',name+'-media'],check=False)
 
 
 def prepare(evidence,destination,image,commit,version):
@@ -93,7 +95,7 @@ def prepare(evidence,destination,image,commit,version):
     if not re.fullmatch('[a-f0-9]{40}',commit) or not re.fullmatch('[0-9A-Za-z._-]+',version): raise ValueError('Invalid release identity')
     evidence=Path(evidence).resolve(); destination=Path(destination).resolve()
     if destination.exists(): raise ValueError('Refusing to overwrite an existing candidate folder')
-    if not version.startswith(app_version()+'-rc.'): raise ValueError('Candidate version must start with the app version '+app_version())
+    if version!=app_version() and not version.startswith(app_version()+'-rc.'): raise ValueError('Candidate version must match or start with the app version '+app_version())
     native=json.loads((evidence/'native-linkage.json').read_text(encoding='utf-8')); validate_native(native)
     validate_build_sources(evidence)
     inventory=json.loads((evidence/'dependencies/inventory.json').read_text(encoding='utf-8'))
@@ -116,8 +118,20 @@ def prepare(evidence,destination,image,commit,version):
     for path in (materials/'sources/native/native').iterdir():
         if not path.name.endswith(('.tar.gz','.tar.xz','.tar.bz2')): continue
         inspect_archive(path.read_bytes(),'controlled-'+path.name,notices)
-    with (materials/'application-source.tar.gz').open('wb') as target:
-        run(['git','archive','--format=tar.gz','--prefix=zilcho-subs/',commit],stdout=target)
+    # Archive clean application source (respecting .public-exclude if present)
+    exclude_rules=[]
+    ex_res=subprocess.run(['git','show',commit+':.public-exclude'],capture_output=True,text=True)
+    if ex_res.returncode==0:
+        exclude_rules=[l.strip() for l in ex_res.stdout.splitlines() if l.strip() and not l.startswith('#')]
+    raw_tar=subprocess.check_output(['git','archive','--format=tar',commit])
+    import io as _io
+    with tarfile.open(fileobj=_io.BytesIO(raw_tar)) as src_tar, tarfile.open(materials/'application-source.tar.gz','w:gz') as dst_tar:
+        for member in src_tar:
+            if member.name.startswith('pax_global_header'): continue
+            rel=member.name.lstrip('./')
+            if any(rel==r or rel.startswith(r.rstrip('/')+'/') for r in exclude_rules): continue
+            member.name='zilcho-subs/'+rel
+            dst_tar.addfile(member,src_tar.extractfile(member) if member.isfile() else None)
     inventory_path=evidence/'dependencies/inventory.json'
     python=python_sources(inventory_path,materials/'sources/python',notices)
     validate_onnx_source(native,python)
@@ -132,7 +146,7 @@ def prepare(evidence,destination,image,commit,version):
     (python_dir/('Python-'+interpreter+'.tar.xz')).write_bytes(data)
     inspect_archive(data,'python-interpreter-'+interpreter,notices)
     (materials/'source-coverage.json').write_text(json.dumps({'debian_source_packages':len(debian['collected']),'python_distributions':len(python['python']),'rust_sources':len(python['rust']),'python_interpreter':interpreter,'python_source_url':interpreter_url,'python_source_sha256':hashlib.sha256(data).hexdigest(),'controlled_native_build':True,'source_commit':commit},indent=2),encoding='utf-8')
-    (materials/'BUILDING.md').write_text('Source materials for Zilcho Subs '+version+' at '+commit+'.\n\nExtract application-source.tar.gz and read its Dockerfile, docker/build-native.sh, third_party/native-lock.json and README.md. Controlled native archives/submodule revisions and exact build logs are under sources/native. Debian source packages include DSC files, upstream archives and packaging patches; use dpkg-source and the packaged debian/rules with the recorded build dependencies. Python/Rust archives retain their upstream build files and licenses; Rust sources are mirrored from the included Cargo.lock checksums. The base image is digest-pinned. These materials preserve matching source inputs; no byte-for-byte rebuild guarantee is made. The exact distributable image is separately preserved, so install/publish that archive rather than rebuilding a different candidate.\n',encoding='utf-8')
+    (materials/'BUILDING.md').write_text('Source materials for Zilcho Subs '+version+' at '+commit+'.\n\nExtract application-source.tar.gz and read its Dockerfile, docker/build-native.sh, docker/build-whisper.sh, third_party/native-lock.json and README.md. Controlled native archives/submodule revisions and exact build logs are under sources/native. Debian source packages include DSC files, upstream archives and packaging patches; use dpkg-source and the packaged debian/rules with the recorded build dependencies. Python/Rust archives retain their upstream build files and licenses; Rust sources are mirrored from the included Cargo.lock checksums. The base image is digest-pinned. These materials preserve matching source inputs; no byte-for-byte rebuild guarantee is made. The exact distributable image is separately preserved, so install/publish that archive rather than rebuilding a different candidate.\n',encoding='utf-8')
     # Notices accompany the binary in-image and in the matching source materials.
     shutil.copytree(notices,materials/'notices')
     source_archive=destination/'source-materials.tar.gz'; archive_folder(materials,source_archive)
@@ -141,7 +155,7 @@ def prepare(evidence,destination,image,commit,version):
     delivery={'version':version,'source_commit':commit,'source_archive':'source-materials.tar.gz','source_sha256':source_hash,'proposed_source_url':source_url,'public_source_url_verified':False,'publication_approved':False,'instructions':'Publish the paired source archive and verify anonymous access/hash before distributing this image. Never publish only the image.'}
     overlay=destination/'overlay'
     (overlay/'source-delivery.json').write_text(json.dumps(delivery,indent=2),encoding='utf-8')
-    (overlay/'Dockerfile').write_text('FROM '+image+'\nCOPY release-notices /usr/share/zilcho-subs/release-notices\nCOPY source-delivery.json /usr/share/zilcho-subs/source-delivery.json\nLABEL org.opencontainers.image.source="https://github.com/Zilcho-Labs/zilcho-subs" org.opencontainers.image.revision="'+commit+'" org.opencontainers.image.version="'+version+'"\n',encoding='utf-8')
+    (overlay/'Dockerfile').write_text('FROM '+image+'\nCOPY release-notices /usr/share/zilcho-subs/release-notices\nCOPY source-delivery.json /usr/share/zilcho-subs/source-delivery.json\nLABEL org.opencontainers.image.source="https://github.com/Zilcho-Labs/zilcho-subs" org.opencontainers.image.revision="'+commit+'" org.opencontainers.image.version="'+version+'" org.opencontainers.image.licenses="GPL-3.0-or-later"\n',encoding='utf-8')
     candidate='zilcho-subs:'+version
     run(['docker','build','--pull=false','-t',candidate,str(overlay)])
     final=image_info(candidate)

@@ -1,13 +1,14 @@
 """The API key and the little it allows: another app (Zilcho Forge) may test the connection,
 ask for subtitles for a video in a collection, and read how that request is going.
 
-The key is shown once, kept only as a hash, accepted only in the X-Api-Key header, and opens
-nothing else.
+There can be several keys, each with a name. A key is shown once when it is made, kept only
+as a hash, accepted only in the X-Api-Key header, and opens nothing else.
 """
 import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 
 from .core import ALIASES, Settings, in_folders, media_path
@@ -15,6 +16,9 @@ from .core import ALIASES, Settings, in_folders, media_path
 PREFIX = "zsk_"
 _FILE = "api_key.json"
 MAX_LANGUAGES = 8
+MAX_KEYS = 20
+MAX_NAME = 60
+_LOCK = threading.Lock()
 
 
 def _path(store):
@@ -22,44 +26,71 @@ def _path(store):
 
 
 def _saved(store):
+    """The saved keys. A single key saved by 0.16 becomes the first of the list."""
     try:
         data = json.loads(_path(store).read_text(encoding="utf-8"))
-        return data if isinstance(data.get("hash"), str) else None
-    except (OSError, ValueError, AttributeError):
-        return None
+        if "keys" not in data and isinstance(data.get("hash"), str):
+            data = {"keys": [{"id": data["hash"][:12], "name": "Earlier key",
+                              "hash": data["hash"], "created": data.get("created")}]}
+        return [k for k in data["keys"]
+                if isinstance(k.get("hash"), str) and isinstance(k.get("id"), str)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def _write(store, keys):
+    temp = _path(store).with_suffix(".tmp")
+    temp.write_text(json.dumps({"keys": keys}), encoding="utf-8")
+    try:
+        os.chmod(temp, 0o600)
+    except OSError:
+        pass
+    temp.replace(_path(store))
 
 
 def _hash(key):
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
-def info(store):
-    saved = _saved(store)
-    return {"exists": bool(saved), "created": saved.get("created") if saved else None}
+def listing(store):
+    """Names and dates only: the keys themselves are not saved."""
+    return {"keys": [{"id": k["id"], "name": k.get("name", ""), "created": k.get("created")}
+                     for k in _saved(store)]}
 
 
-def create(store):
-    """A new key, replacing any earlier one. This is the only time it can be read."""
+def create(store, name):
+    """A new named key. This is the only time it can be read."""
+    name = str(name).strip()
+    if not name or len(name) > MAX_NAME or not name.isprintable():
+        raise ValueError(f"Give the key a name of up to {MAX_NAME} characters")
     key = PREFIX + secrets.token_urlsafe(32)
-    temp = _path(store).with_suffix(".tmp")
-    temp.write_text(json.dumps({"hash": _hash(key), "created": time.time()}), encoding="utf-8")
-    try:
-        os.chmod(temp, 0o600)
-    except OSError:
-        pass
-    temp.replace(_path(store))
-    return key
+    with _LOCK:
+        keys = _saved(store)
+        if len(keys) >= MAX_KEYS:
+            raise ValueError(f"You can have {MAX_KEYS} keys. Delete one you no longer use first")
+        if any(k.get("name", "").casefold() == name.casefold() for k in keys):
+            raise ValueError("A key already has that name")
+        number = secrets.token_hex(6)
+        keys.append({"id": number, "name": name, "hash": _hash(key), "created": time.time()})
+        _write(store, keys)
+    return {"key": key, "id": number, "name": name}
 
 
-def remove(store):
-    _path(store).unlink(missing_ok=True)
+def remove(store, number):
+    with _LOCK:
+        keys = _saved(store)
+        left = [k for k in keys if k["id"] != number]
+        if len(left) == len(keys):
+            raise KeyError(number)
+        _write(store, left)
 
 
 def matches(store, key):
-    saved = _saved(store)
-    if not saved or not key or len(key) > 200:
+    if not key or len(key) > 200:
         return False
-    return secrets.compare_digest(_hash(key), saved["hash"])
+    wanted = _hash(key)
+    # every saved key is compared, so the time taken says nothing about which one matched
+    return sum(secrets.compare_digest(wanted, k["hash"]) for k in _saved(store)) > 0
 
 
 def find_video(store, root, path):
