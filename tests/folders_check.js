@@ -46,3 +46,12 @@ assert.ok(!cpu.cpuNote(two, 2).includes('saved choice'));
 assert.ok(cpu.cpuNote(two, 6).includes('saved choice of 6'));
 assert.ok(cpu.cpuNote({ host: 8, available: 8, limited: false, recommended: 4 }, 2).startsWith('This server offers 8 threads.'));
 console.log('ok');
+// word timing for whole folders
+Object.assign(ctx, vm.runInContext('({wordsLines,wordsCount})', ctx));
+const found = { time: 14, missing: 5, done: 22, other: 1, already: 2 };
+same(ctx.wordsLines(found), ['14 songs have line-by-line lyrics: they will be timed.', '5 songs have no lyrics.',
+  '22 songs already have word timing: left alone.', '1 song has lyrics without line times: left alone.', '2 songs are already in the queue.']);
+same(ctx.wordsLines({ time: 1, missing: 0, done: 0, other: 0, already: 0 }), ['1 song has line-by-line lyrics: it will be timed.']);
+same(ctx.wordsCount(found, false), 14);
+same(ctx.wordsCount(found, true), 19);
+console.log('ok words');

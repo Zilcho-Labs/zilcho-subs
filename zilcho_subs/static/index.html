@@ -123,6 +123,8 @@
             <span class="tip right" tabindex="0" aria-label="More information" data-tip="Hides folders and files where every chosen subtitle language and lyrics are already done. Nothing on disk changes.">?</span>
             <button type="button" id="folder-make" class="primary" disabled>Make subtitles &amp; lyrics</button>
             <span class="tip right" tabindex="0" aria-label="More information" data-tip="Tick folders, then press this. You are told how many videos and songs will be queued before anything starts. Existing subtitles are never replaced.">?</span>
+            <button type="button" id="folder-words" class="secondary" disabled>Add word timing</button>
+            <span class="tip right" tabindex="0" aria-label="More information" data-tip="Makes lyrics in the ticked folders light up word by word. Songs with line-by-line lyrics keep their words. You can also have new lyrics made for songs that have none. Videos are ignored.">?</span>
             <button type="button" id="folder-all" class="quiet">Select All</button>
             <button type="button" id="folder-clear" class="quiet" hidden>Clear Selection</button>
           </div>
@@ -590,6 +592,8 @@
 <dialog id="video-picker" class="glass"><form method="dialog"><button class="quiet close">Cancel</button></form><h2>Choose a video</h2><p class="muted">Open folders until you see the video, then click it.</p><div class="folder-trail"><button type="button" id="video-up" class="secondary">Up one folder</button><span id="video-current" class="mono small"></span></div><div id="video-list" class="file-list folder-pick-list"></div></dialog>
 
 <dialog id="folder-picker" class="glass"><form method="dialog"><button class="quiet close">Close</button></form><h2>Choose a folder</h2><p class="muted">Open folders until you are inside the one you want, then add it.</p><div class="folder-trail"><button type="button" id="folder-up" class="secondary">Up one folder</button><span id="folder-current" class="mono small"></span></div><div id="folder-list" class="file-list folder-pick-list"></div><div class="job-actions"><button type="button" id="folder-add" class="primary">Add this folder</button></div></dialog>
+
+<dialog id="words-dialog" class="glass words-dialog"><form method="dialog"><button class="quiet close">Cancel</button></form><h2 id="words-title">Add word timing</h2><ul id="words-lines"></ul><div class="inline"><label class="check"><input type="checkbox" id="words-create"> <span id="words-create-label">Also make lyrics for songs that have none</span></label><span class="tip" tabindex="0" aria-label="More information" data-tip="The app listens to each of these songs and writes down what it hears, with word timing. Some words may be wrong. Left unticked, these songs are skipped.">?</span></div><p class="small muted">Your existing lyrics files are not replaced. This can take several minutes a song.</p><div class="job-actions"><button type="button" id="words-start" class="primary">Start</button></div></dialog>
 
 <dialog id="lyrics-editor" class="glass"><form method="dialog"><button class="quiet close">Close</button></form><h2>Preview &amp; edit lyrics</h2><p class="muted">Fix any misheard words here. Saving updates Song.lrc and Song.txt next to the song.</p><textarea id="lyrics-text" spellcheck="false" aria-label="Lyrics editor"></textarea><div class="job-actions"><button id="save-lyrics" class="primary">Save lyrics</button><span id="lyrics-files" class="job-actions"></span></div></dialog>
 

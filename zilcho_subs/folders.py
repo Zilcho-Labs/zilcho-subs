@@ -5,6 +5,7 @@ Counting is the same walk as Library Status (zilcho_subs.coverage), cached the s
 the queue and failures are read fresh every time. Nothing here writes to the media folder.
 """
 import json
+from pathlib import Path
 
 from . import coverage
 from .core import ACTIVE
@@ -103,8 +104,13 @@ def queue(store, root, paths, library=None, confirm=False):
     found = {"videos": sum(k == "subtitle" for k, _ in jobs),
              "songs": sum(k == "lyrics" for k, _ in jobs),
              "already": already, "queued": 0, "left_out": 0}
-    if not confirm:
-        return found
+    if confirm:
+        _add(store, jobs, found)
+    return found
+
+
+def _add(store, jobs, found):
+    """Queues jobs until the queue is full, noting how many did and did not fit."""
     for number, (kind, spec) in enumerate(jobs):
         try:
             store.enqueue(kind, spec)
@@ -114,4 +120,36 @@ def queue(store, root, paths, library=None, confirm=False):
             found["left_out"] = len(jobs) - number
             break
         found["queued"] += 1
+
+
+def queue_words(store, root, paths, library=None, create=False, confirm=False):
+    """Word timing for the songs inside these folders. Songs with line-timed lyrics are
+    timed with their words kept; with `create`, songs with no lyrics at all also get new
+    ones. Videos, already word-timed songs and untimed lyrics are left alone."""
+    _summary, data = coverage.report(store, root, refresh=True, library=library)
+    active, _failed = _work(store)
+    prefixes = tuple(p.strip("/") + "/" for p in paths if p.strip("/"))
+    settings = store.settings().model_dump()
+    root = Path(root).resolve()
+    timing, making = [], []
+    found = {"time": 0, "missing": 0, "done": 0, "other": 0, "already": 0,
+             "queued": 0, "left_out": 0}
+    for file, lyrics, enhanced, _has_lrc in data["_songs"]:
+        if not prefixes or not file.startswith(prefixes):
+            continue
+        song = root / file
+        if enhanced:
+            found["done"] += 1
+        elif file in active:
+            found["already"] += 1
+        elif any(song.with_name(song.stem + s).is_file() for s in (".lrc", ".AI.lrc")):
+            timing.append(("lyrics", {"path": file, "mode": "align", "settings": settings}))
+        elif lyrics:
+            found["other"] += 1
+        else:
+            making.append(("lyrics", {"path": file, "regenerate": False,
+                                      "settings": {**settings, "lyrics_words": True}}))
+    found["time"], found["missing"] = len(timing), len(making)
+    if confirm:
+        _add(store, timing + (making if create else []), found)
     return found

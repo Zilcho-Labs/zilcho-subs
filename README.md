@@ -69,7 +69,7 @@ App data (`/config`) holds settings, accounts, the job queue, models, translatio
 
 ## The Library
 
-Folders show as cards coloured by what is done inside them: grey none, blue some, green all, yellow waiting in the queue, red a problem. Click any legend pill to filter folders, use the search box above the folders to jump straight to any file, or toggle **Hide completed**. Tick folders and press **Make subtitles & lyrics** to queue what is missing; you see the numbers first, nothing is replaced, and the queue holds 500 jobs.
+Folders show as cards coloured by what is done inside them: grey none, blue some, green all, yellow waiting in the queue, red a problem. Click any legend pill to filter folders, use the search box above the folders to jump straight to any file, or toggle **Hide completed**. Tick folders and press **Make subtitles & lyrics** to queue what is missing; you see the numbers first, nothing is replaced, and the queue holds 500 jobs. **Add word timing** does the same for karaoke-style lyrics: songs with line-by-line lyrics are timed with their words kept, and a tick box (off by default) also makes new lyrics for songs that have none.
 
 ## Connect other apps
 

@@ -41,6 +41,17 @@ function confirmText(r){
  if(r.songs)out.push('lyrics for '+several(r.songs,'song'));
  return'Queue '+out.join(' and ')+'?'+(r.already?' ('+r.already+' already in the queue.)':'')+' Nothing that is already there is replaced.';}
 
+// What the word-timing box says about the ticked folders, and how many songs Start would queue.
+function wordsLines(r){
+ const out=[],add=(n,text)=>{if(n)out.push(several(n,'song')+' '+text);};
+ add(r.time,(r.time===1?'has':'have')+' line-by-line lyrics: '+(r.time===1?'it':'they')+' will be timed.');
+ add(r.missing,(r.missing===1?'has':'have')+' no lyrics.');
+ add(r.done,(r.done===1?'already has':'already have')+' word timing: left alone.');
+ add(r.other,(r.other===1?'has':'have')+' lyrics without line times: left alone.');
+ add(r.already,(r.already===1?'is':'are')+' already in the queue.');
+ return out;}
+const wordsCount=(r,create)=>r.time+(create?r.missing:0);
+
 // ----- the page -----
 let folderData={},folderToken=0,hiddenFiles=0,folderPath=null,recountTimer=null,folderColourFilter='';
 const pickedFolders=new Set();
@@ -72,6 +83,8 @@ function folderCard(entry){
 function folderButtons(){
  const n=pickedFolders.size;$('#folder-make').disabled=!n;
  $('#folder-make').textContent=n?'Make subtitles & lyrics ('+n+')':'Make subtitles & lyrics';
+ $('#folder-words').disabled=!n;
+ $('#folder-words').textContent=n?'Add word timing ('+n+')':'Add word timing';
  $('#folder-clear').hidden=!n;}
 function renderCrumbs(){
  const box=$('#crumbs');box.replaceChildren();
@@ -115,6 +128,25 @@ async function makeForFolders(){
  toast('Added '+several(done.queued,'job')+' to the queue.'+(done.left_out?' The queue is full: '+done.left_out.toLocaleString()+' did not fit. Run this again later.':''));
  await refresh();await loadFolders();}
 
+async function wordsForFolders(){
+ const paths=[...pickedFolders];if(!paths.length)return;
+ const found=await api(withLibrary('/library/folders/words'),{paths});
+ if(!found.time&&!found.missing){toast(found.already?'Those songs are already in the queue.':'No songs in those folders need word timing.');return;}
+ const box=$('#words-create'),start=$('#words-start');
+ const update=()=>{const n=wordsCount(found,box.checked);start.disabled=!n;start.textContent=n?'Start ('+several(n,'song')+')':'Start';};
+ $('#words-title').textContent='Add word timing to '+several(paths.length,'folder');
+ $('#words-lines').replaceChildren(...wordsLines(found).map(t=>node('li',t)));
+ box.checked=false;box.disabled=!found.missing;
+ $('#words-create-label').textContent=found.missing?'Also make lyrics for the '+several(found.missing,'song')+' with none':'No songs here are without lyrics';
+ box.onchange=update;update();
+ start.onclick=async()=>{start.disabled=true;
+  try{const done=await api(withLibrary('/library/folders/words'),{paths,create:box.checked,confirm:true});
+   $('#words-dialog').close();pickedFolders.clear();
+   toast('Added '+several(done.queued,'job')+' to the queue.'+(done.left_out?' The queue is full: '+done.left_out.toLocaleString()+' did not fit. Run this again later.':''));
+   await refresh();await loadFolders();}
+  catch(e){toast(e.message);update();}};
+ $('#words-dialog').showModal();}
+
 // ----- the queue beside the page, and the queued number -----
 const SIDE_ACTIVE=['running','cancelling','pausing','queued','paused'];
 function renderSideQueue(){
@@ -134,6 +166,7 @@ if(typeof document!=='undefined'&&document.getElementById&&document.getElementBy
  $('#hide-done').checked=hideDone;
  $('#hide-done').onchange=()=>{hideDone=$('#hide-done').checked;savePref('hideDone',hideDone?'1':'');libraryList.set([]);renderFolders();};
  $('#folder-make').onclick=()=>makeForFolders().catch(e=>toast(e.message));
+ $('#folder-words').onclick=()=>wordsForFolders().catch(e=>toast(e.message));
  $('#folder-all').onclick=()=>{for(const e of shownFolders(libraryEntries.filter(x=>x.kind==='folder'),folderData,hideDone,folderColourFilter).folders)pickedFolders.add(e.path);renderFolders();};
  $('#folder-clear').onclick=()=>{pickedFolders.clear();renderFolders();};
  $('#check-library').onclick=async()=>{const b=$('#check-library');b.disabled=true;try{await loadFolders(true);toast('Library counted again.');}catch(e){toast(e.message);}finally{b.disabled=false;}};

@@ -4,6 +4,12 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.2.0 (December 5, 2026)
+
+- **Add word timing for whole folders.** Tick folders and press **Add word timing**. You see how
+  many songs will be timed first, and can also have new lyrics made for songs that have none
+  (off unless you tick it). Videos and songs already timed word by word are left alone.
+
 ## 1.1.0 (December 5, 2026)
 
 - **Add word timing, keep my words.** For a song whose `.lrc` lights up a line at a time, Library

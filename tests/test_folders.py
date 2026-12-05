@@ -101,3 +101,44 @@ def test_folder_calls_need_the_sign_in_and_stay_inside_the_library(setup):
     assert c.get('/api/library/folders', params={'library': 'nope'}).status_code == 404
     c.post('/api/logout', json={})
     assert c.get('/api/library/folders').status_code == 401
+
+
+def test_word_timing_for_folders_counts_then_queues_only_what_was_asked(setup):
+    c, root, store = setup
+    album = root / 'music' / 'Album'   # Plain.mp3 (line-timed), Karaoke and Words (done), Nothing
+    write(album / 'Ai.mp3'); write(album / 'Ai.AI.lrc', b'[00:01.00]Hello\n')
+    write(album / 'Text.mp3'); write(album / 'Text.txt', b'Hello')
+    write(root / 'music' / 'Album' / 'Clip.mkv')
+    before = snapshot(root)
+
+    def ask(**more):
+        r = c.post('/api/library/folders/words', json={'paths': ['music/Album'], **more})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert ask() == {'time': 2, 'missing': 1, 'done': 2, 'other': 1, 'already': 0, 'queued': 0, 'left_out': 0}
+    assert store.jobs() == []
+    assert ask(confirm=True)['queued'] == 2
+    jobs = {j['spec']['path']: j['spec'] for j in store.jobs()}
+    assert sorted(jobs) == ['music/Album/Ai.mp3', 'music/Album/Plain.mp3']
+    assert all(s['mode'] == 'align' for s in jobs.values())
+    # ticking the box afterwards adds only the song with no lyrics
+    again = ask(confirm=True, create=True)
+    assert again['queued'] == 1 and again['already'] == 2
+    new = next(j['spec'] for j in store.jobs() if j['spec']['path'] == 'music/Album/Nothing.mp3')
+    assert 'mode' not in new and new['regenerate'] is False and new['settings']['lyrics_words'] is True
+    assert snapshot(root) == before
+
+
+def test_word_timing_for_folders_reports_a_full_queue_and_needs_sign_in(setup, monkeypatch):
+    c, root, store = setup
+
+    def full(kind, spec):
+        raise ValueError('Queue is full; wait for jobs to finish')
+
+    monkeypatch.setattr(store, 'enqueue', full)
+    done = c.post('/api/library/folders/words',
+                  json={'paths': ['music/Album'], 'create': True, 'confirm': True}).json()
+    assert done['queued'] == 0 and done['left_out'] == 2
+    c.post('/api/logout', json={})
+    assert c.post('/api/library/folders/words', json={'paths': ['music']}).status_code == 401

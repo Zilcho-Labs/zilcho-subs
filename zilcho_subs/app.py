@@ -89,6 +89,8 @@ class KeyName(BaseModel):
 class FolderQueue(BaseModel):
     paths: list[str] = Field(min_length=1,max_length=500)
     confirm: bool = False
+class FolderWords(FolderQueue):
+    create: bool = False
 class ExternalRequest(BaseModel):
     path: str = Field(max_length=2048)
     languages: list[str] = Field(min_length=1,max_length=8)
@@ -609,6 +611,11 @@ def create_app(config=None,media=None,password=None,run_workers=True):
         from . import folders
         visible_folders(lib)
         return folders.queue(store,root,data.paths,lib or None,data.confirm)
+    @app.post('/api/library/folders/words')
+    def folder_words(data:FolderWords,lib:str=Query('',alias='library')):
+        from . import folders
+        visible_folders(lib)
+        return folders.queue_words(store,root,data.paths,lib or None,data.create,data.confirm)
     @app.get('/api/coverage')
     def coverage_report(refresh:bool=False,lib:str=Query('',alias='library')):
         from . import coverage
