@@ -56,6 +56,8 @@ class SubtitleEdit(BaseModel): text: str = Field(max_length=2_000_000)
 class LyricsItem(BaseModel):
     path: str = Field(max_length=2048)
     regenerate: bool = False
+class AlignBatch(BaseModel):
+    paths: list[str] = Field(min_length=1,max_length=5000)
 class LyricsEdit(BaseModel): text: str = Field(max_length=500_000)
 class AuditRequest(BaseModel):
     path: str | None = Field(default=None,max_length=2048)
@@ -525,6 +527,18 @@ def create_app(config=None,media=None,password=None,run_workers=True):
             try:
                 media_path(root,path,file=True,kinds=AUDIO)
                 ids.append(store.enqueue('lyrics',{'path':path,'regenerate':data.regenerate,'settings':settings}))
+            except (ValueError,OSError) as error:
+                errors.append({'path':path,'error':str(error)})
+                if 'Queue is full' in str(error): break
+        return {'ids':ids,'count':len(ids),'errors':errors}
+    @app.post('/api/lyrics/align')
+    def align_lyrics_batch(data:AlignBatch):
+        # "Add word timing (keep my words)": one lyrics job per song that only writes Song.words.lrc.
+        settings=store.settings().model_dump(); ids,errors=[],[]
+        for path in dict.fromkeys(data.paths):
+            try:
+                media_path(root,path,file=True,kinds=AUDIO)
+                ids.append(store.enqueue('lyrics',{'path':path,'mode':'align','settings':settings}))
             except (ValueError,OSError) as error:
                 errors.append({'path':path,'error':str(error)})
                 if 'Queue is full' in str(error): break

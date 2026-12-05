@@ -334,6 +334,58 @@ def lyrics_data_path(store, job_id):
     return store.config / 'lyrics' / (job_id + '.json')
 
 
+def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, progress):
+    """Adds word times to the lyrics a song already has; writes only Song.words.lrc."""
+    from . import align
+    from .pipeline import LocalEngine, model_ready, select_audio
+    spec = job['spec']
+    settings = Settings.model_validate({**spec['settings'], 'cpu_threads': store.settings().cpu_threads})
+    root = Path(media_root).resolve()
+    song = media_path(media_root, spec['path'], file=True, kinds=AUDIO)
+    fingerprint = (song.stat().st_size, song.stat().st_mtime_ns)
+
+    def skip(why):
+        store.update(job['id'], status='skipped', progress=100, stage=why)
+
+    source = next((p for p in (song.with_name(song.stem + s) for s in ('.lrc', '.AI.lrc'))
+                   if p.is_file() and not p.is_symlink()), None)
+    if source is None:
+        return skip('This song has no line-timed lyrics (.lrc) to add word timing to')
+    if source.stat().st_size > 500_000:
+        raise ValueError('Lyrics file is too large')
+    content = source.read_text(encoding='utf-8-sig')
+    if align.has_word_times(content):
+        return skip(source.name + ' already has word timing')
+    target = song.with_name(song.stem + '.words.lrc')
+    if target.exists() and not (target.is_file() and not target.is_symlink()
+                                and store.owns_lyrics(target.relative_to(root).as_posix(), file_digest(target))):
+        return skip(target.name + ' was not made by Zilcho Subs, so it was left alone')
+    if not any(text for _at, text in align.read(content)[1]):
+        return skip(source.name + ' has no line times to work from')
+    info = probe_fn(song)
+    stream = select_audio(info)
+    if isinstance(engine, LocalEngine) and not model_ready(store.config, settings.model):
+        raise ValueError('Download the selected speech model from Speech models first')
+    offset = float(stream.get('start_time') or 0) - float(info.get('format', {}).get('start_time') or 0)
+    with tempfile.TemporaryDirectory(prefix=job['id'] + '-', dir=store.config / 'work') as work:
+        audio = Path(work) / 'audio.wav'
+        progress('Extracting audio locally', 5)
+        extract_fn(song, stream['index'], audio, info['duration'])
+        progress('Loading the speech model', 8)
+        ears = engine.align_lyrics(audio, settings)
+        ears.offset = offset
+        text, report = align.time_lyrics(content, ears, info['duration'] + offset,
+                                         lambda share: progress('Timing your words', 10 + 80 * share))
+    if not report['timed']:
+        raise ValueError('Zilcho Subs could not time any line of these lyrics, so nothing was written')
+    progress('Saving lyrics', 95)
+    song = media_path(media_root, spec['path'], file=True, kinds=AUDIO)
+    if (song.stat().st_size, song.stat().st_mtime_ns) != fingerprint:
+        raise ValueError('The song file changed while it was being processed; try again')
+    saved = publish(store, root, song, SUFFIXES['words'], text).relative_to(root).as_posix()
+    store.update(job['id'], outputs={'words': saved}, status='completed', progress=100, stage=align.summary(report))
+
+
 def process_lyrics(store, job, media_root, engine=None, probe_fn=None, extract_fn=None):
     from .pipeline import LocalEngine, extract, local_environment, model_ready, probe, select_audio
     probe_fn = probe_fn or probe
@@ -355,6 +407,9 @@ def process_lyrics(store, job, media_root, engine=None, probe_fn=None, extract_f
         store.update(job['id'], stage=stage, progress=value)
 
     progress('Checking for existing lyrics', 2)
+    if spec.get('mode') == 'align':
+        return process_word_timing(store, job, media_root, engine or LocalEngine(store.config),
+                                   probe_fn, extract_fn, progress)
     existing = song.with_name(song.stem + '.lrc')
     if existing.is_file() and not existing.is_symlink() and not regenerate and settings.skip_existing:
         mine = store.owns_lyrics(existing.relative_to(root).as_posix(), file_digest(existing))

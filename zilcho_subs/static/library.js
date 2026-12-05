@@ -68,6 +68,11 @@ function libraryArrange(items,{filter='',sort='name',searching=false}={}){
  return out.sort((a,b)=>((a.kind==='folder'?0:1)-(b.kind==='folder'?0:1))||cmp(a,b));}
 function countKinds(list){const n={video:0,song:0};for(const f of list)if(isPickable(f))n[f.kind]++;return n;}
 function splitKeys(keys,kinds){return {videos:keys.filter(k=>kinds.get(k)==='video'),songs:keys.filter(k=>kinds.get(k)==='song')};}
+const WORD_TIMING_TIP='Makes your existing line-by-line lyrics light up word by word. Your words and line times stay the same; only a Song.words.lrc file is added. It runs on the processor and can take several minutes a song.';
+// Songs whose own .lrc is only line-timed.
+function canTimeWords(status){return !!status&&!status.enhanced&&(status.files||[]).some(f=>f.toLowerCase().endsWith('.lrc'));}
+async function queueWordTiming(paths){
+ const [n,errors]=await queueMany('/lyrics/align',paths,{});return queuedMessage(n,paths.length,errors,'song');}
 function makeLabel(videos,songs){return videos&&songs?'Make subtitles & lyrics':songs?'Make lyrics':'Make subtitles';}
 
 // ----- the list -----
@@ -122,7 +127,10 @@ const libraryList=listView({el:$('#files'),name:'library',placeholder:'Search al
  serverKeys:async p=>(await libraryArranged({...p,offset:0,limit:0})).list.filter(isPickable).map(f=>f.path),
  pickableTotal:()=>libraryCounts.video+libraryCounts.song,
  bulk:(keys,view)=>{const {videos,songs}=splitKeys(keys,libraryFileKinds);
-  return [action(makeLabel(videos.length,songs.length)+' for selected ('+keys.length+')',async()=>{const message=await libraryQueue(keys);view.clear();toast(message);},'primary')];},
+  const out=[action(makeLabel(videos.length,songs.length)+' for selected ('+keys.length+')',async()=>{const message=await libraryQueue(keys);view.clear();toast(message);},'primary')];
+  if(songs.length){const tip=node('span','?','tip');tip.tabIndex=0;tip.dataset.tip=WORD_TIMING_TIP;
+   out.push(action('Add word timing, keep my words ('+songs.length+')',async()=>{const message=await queueWordTiming(songs);view.clear();toast(message);},'secondary'),tip);}
+  return out;},
  all:view=>{if(!view.pickable)return [];const {video,song}=libraryCounts;
   return [action(makeLabel(video,song)+' for all '+view.pickable+(view.filter||view.query?' shown':''),async()=>{
    const keys=await view.keys();
@@ -138,7 +146,10 @@ function libraryRow(file){
  row.append(text);
  if(file.kind==='subtitle')row.append(action('Translate SRT',async()=>{$('#srt-path').value=file.path;$('#srt-file').value='';const code=file.name.split('.').slice(-2,-1)[0];if(code&&code.length<=3){$('#srt-source').value=code;renderSrtTargets();}chooseView('subtitles');}));
  else if(folder)row.append(action('Open',async()=>{libraryList.resetSearch();$('#browse-path').value=file.path;await browse();}));
- else if(file.kind==='song')row.append(action('Make lyrics',async()=>{await api('/lyrics',{path:file.path,regenerate:$('#lyrics-regenerate').checked});toast('Added to the queue. The lyrics files appear next to the song when it finishes.');}));
+ else if(file.kind==='song'){
+  if(canTimeWords(file.status)){const add=action('Add word timing',async()=>{await api('/lyrics/align',{paths:[file.path]});toast('Added to the queue. Your words stay the same; Song.words.lrc appears next to the song.');},'secondary');
+   const tip=node('span','?','tip right');tip.tabIndex=0;tip.dataset.tip=WORD_TIMING_TIP;row.append(add,tip);}
+  row.append(action('Make lyrics',async()=>{await api('/lyrics',{path:file.path,regenerate:$('#lyrics-regenerate').checked});toast('Added to the queue. The lyrics files appear next to the song when it finishes.');}));}
  else row.append(action('Make subtitles',async()=>{await api('/jobs',{path:file.path,...libraryOptions()});toast('Added to the subtitle queue.');}));
  return row;}
 

@@ -167,6 +167,14 @@ class LocalEngine:
                     from faster_whisper import WhisperModel
                     cpu_model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
         return recognize_lyrics(cpu_model,decoded,language,progress)
+    def align_lyrics(self,audio,settings):
+        # Word timing for existing lyrics needs the processor model; the graphics engine can't do it.
+        if not model_ready(self.config, settings.model): raise ValueError("Download the selected speech model from Speech models first")
+        from faster_whisper import WhisperModel
+        from faster_whisper.audio import decode_audio
+        from .align import WhisperEars
+        model=WhisperModel(str(self.config/"models"/settings.model),device="cpu",compute_type="int8",cpu_threads=settings.cpu_threads,num_workers=1,local_files_only=True)
+        return WhisperEars(model,decode_audio(str(audio),sampling_rate=16000),settings.lyrics_language)
     def clean(self,audio48,destination,settings,progress):
         """Dialogue cleanup (DeepFilterNet3) on 48 kHz audio, written as 16 kHz for speech recognition."""
         from .denoise import DialogueCleanup, clean_file

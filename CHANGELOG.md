@@ -4,6 +4,13 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.1.0 (December 5, 2026)
+
+- **Add word timing, keep my words.** For a song whose `.lrc` lights up a line at a time, Library
+  now has **Add word timing** (one song or the selected songs). Your words and line times stay the
+  same; only `Song.words.lrc` is added. Lines it can't time stay line by line, and it warns when
+  lines are packed too close to be sung (the file may be for another version of the song).
+
 ## 1.0.0 (November 28, 2026)
 
 - **First major release (`1.0.0`).**

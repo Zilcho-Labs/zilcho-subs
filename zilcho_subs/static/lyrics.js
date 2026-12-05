@@ -7,7 +7,8 @@ let editingLyrics=null;
 const LYRIC_FILES={lrc:'Download .lrc',txt:'Download .txt',words:'Download word-by-word .lrc'};
 function lyricLinks(id,files){return files.filter(f=>LYRIC_FILES[f]).map(f=>{const a=node('a',LYRIC_FILES[f],'download-link');a.href='/api/lyrics/'+id+'/file/'+f+'?download=true';return a;});}
 function lyricsControls(job,controls){
- if(job.status!=='completed'||!job.outputs.lrc)return;
+ if(job.status!=='completed')return;
+ if(!job.outputs.lrc){controls.append(...lyricLinks(job.id,Object.keys(job.outputs)));return;}// word timing only
  controls.append(action('Preview & edit lyrics',()=>openLyrics(job),'secondary'),...lyricLinks(job.id,Object.keys(job.outputs)));
 }
 async function openLyrics(job){
