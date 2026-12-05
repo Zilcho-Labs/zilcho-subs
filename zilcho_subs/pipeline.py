@@ -18,7 +18,7 @@ def local_environment(config, online=False, threads=2):
       "HF_HOME":str(config/"cache"/"huggingface"),"ARGOS_PACKAGES_DIR":str(config/"packages"),
       "ARGOS_DEVICE_TYPE":"cpu","ARGOS_MODEL_PROVIDER":"OPENNMT","ARGOS_CHUNK_TYPE":"NONE",
       "ARGOS_INTER_THREADS":"1","ARGOS_INTRA_THREADS":str(threads),"OMP_NUM_THREADS":str(threads),
-      "HF_HUB_DISABLE_TELEMETRY":"1","DO_NOT_TRACK":"1","HF_HUB_OFFLINE":"0" if online else "1"}
+      "HF_HUB_DISABLE_TELEMETRY":"1","DO_NOT_TRACK":"1","ORT_DISABLE_TELEMETRY":"1","HF_HUB_OFFLINE":"0" if online else "1"}
     os.environ.update(values)
 
 

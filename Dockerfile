@@ -21,7 +21,7 @@ COPY --from=whisper-builder /release-sources/whisper /native
 COPY --from=whisper-builder /release-sources/build /build
 
 FROM ${PYTHON_BASE} AS runtime
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ZILCHO_CONFIG=/config ZILCHO_MEDIA=/media ZILCHO_BIND=0.0.0.0 ZILCHO_PORT=8765 HOME=/config PATH=/opt/zilcho-native/bin:$PATH LD_LIBRARY_PATH=/opt/zilcho-native/lib
+ENV ORT_DISABLE_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ZILCHO_CONFIG=/config ZILCHO_MEDIA=/media ZILCHO_BIND=0.0.0.0 ZILCHO_PORT=8765 HOME=/config PATH=/opt/zilcho-native/bin:$PATH LD_LIBRARY_PATH=/opt/zilcho-native/lib
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libopenblas0-pthread libgomp1 libvulkan1 mesa-vulkan-drivers vulkan-tools gosu ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=native-builder /opt/zilcho-native /opt/zilcho-native
 COPY --from=whisper-builder /opt/zilcho-whisper/bin/whisper-cli /opt/zilcho-native/bin/whisper-cli

@@ -4,6 +4,14 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.2.1 (December 5, 2026)
+
+- **Privacy fix: usage reporting to Microsoft is switched off.** ONNX Runtime, a component used for
+  speech work, has its own telemetry that is on unless switched off, and Zilcho Subs did not switch
+  it off. In a test of 1.2.0 it looked up `mobile.events.data.microsoft.com` and saved a device ID.
+  What the reports contain has not been checked. Update to stop it. Files it already saved are in
+  `cache/Microsoft` inside the app data folder; you can delete that folder while the app is stopped.
+
 ## 1.2.0 (December 5, 2026)
 
 - **Add word timing for whole folders.** Tick folders and press **Add word timing**. You see how
