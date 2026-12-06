@@ -350,11 +350,28 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
 
     source = next((p for p in (song.with_name(song.stem + s) for s in ('.lrc', '.AI.lrc'))
                    if p.is_file() and not p.is_symlink()), None)
+    def make_instead(name, regenerate):
+        # Lyrics are missing or empty and "make lyrics" is on: make them (with word timing) in a new job.
+        try:
+            store.enqueue('lyrics', {'path': spec['path'], 'regenerate': regenerate,
+                                     'settings': {**spec['settings'], 'lyrics_words': True}})
+        except ValueError:
+            return skip(name + ': the queue is full, press Add word timing again later')
+        store.update(job['id'], status='completed', progress=100,
+                     stage=name + ': making new lyrics with word timing (queued)')
+
     if source is None:
+        if spec.get('create'):
+            return make_instead('No lyrics yet', False)
         return skip('This song has no line-timed lyrics (.lrc) to add word timing to')
     if source.stat().st_size > 500_000:
         raise ValueError('Lyrics file is too large')
     content = source.read_text(encoding='utf-8-sig')
+    if not any(text for _at, text in align.read(content)[1]) and spec.get('create'):
+        # The lyrics file is empty and the owner ticked "also make lyrics": make them here, with word timing.
+        if not content.strip() and source.name == song.stem + '.lrc':
+            source.unlink()   # a blank file holds nothing worth keeping and would make the new lyrics go aside
+        return make_instead(source.name + ' was empty', bool(content.strip()))
     if align.has_word_times(content):
         return skip(source.name + ' already has word timing')
     target = song.with_name(song.stem + '.words.lrc')

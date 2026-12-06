@@ -357,3 +357,34 @@ def test_lyrics_job_clears_instrumental_mark_when_singing_found(music):
     job = run(store, root, FakeEngine())
     assert job['status'] == 'completed'
     assert not instrumental.is_marked(store, 'music/Song.flac')
+
+
+def test_word_timing_of_an_empty_lyrics_file_makes_new_lyrics_when_asked(music):
+    store, root, _song = music
+    (root / 'music' / 'Song.lrc').write_text('', encoding='utf-8')
+    for create, queued in ((False, 0), (True, 1)):
+        store.enqueue('lyrics', {'path': 'music/Song.flac', 'mode': 'align', 'create': create,
+                                 'settings': store.settings().model_dump()})
+        job = store.claim()
+        process_lyrics(store, job, root, FakeEngine(), lambda _p: INFO, extract_fake)
+        assert store.job(job['id'])['status'] == ('completed' if create else 'skipped')
+        made = [j for j in store.jobs() if j['spec'].get('mode') != 'align']
+        assert len(made) == queued
+    new = store.claim()
+    assert new['spec']['settings']['lyrics_words'] is True and not (root / 'music' / 'Song.lrc').exists()
+    process_lyrics(store, new, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert store.job(new['id'])['status'] == 'completed'
+    assert (root / 'music' / 'Song.lrc').is_file() and (root / 'music' / 'Song.words.lrc').is_file()
+
+
+def test_song_button_makes_lyrics_when_the_song_has_none(client):
+    store = client.app.state.store
+    root = Path(client.get('/api/state').json()['media_root'])
+    reply = client.post('/api/lyrics/align', json={'paths': ['music/Song.flac']}).json()
+    job = store.claim()
+    assert job['id'] == reply['ids'][0] and job['spec']['create'] is True
+    process_lyrics(store, job, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert store.job(job['id'])['status'] == 'completed'
+    new = store.claim()
+    process_lyrics(store, new, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert (root / 'music' / 'Song.lrc').is_file() and (root / 'music' / 'Song.words.lrc').is_file()

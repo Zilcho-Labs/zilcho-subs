@@ -148,7 +148,7 @@ def queue_words(store, root, paths, library=None, create=False, confirm=False):
         elif file in active:
             found["already"] += 1
         elif any(song.with_name(song.stem + s).is_file() for s in (".lrc", ".AI.lrc")):
-            timing.append(("lyrics", {"path": file, "mode": "align", "settings": settings}))
+            timing.append(("lyrics", {"path": file, "mode": "align", "settings": settings, "create": create}))
         elif lyrics:
             found["other"] += 1
         elif file in data["_instrumental"]:

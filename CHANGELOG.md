@@ -4,6 +4,13 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.5.1 (December 6, 2026)
+
+- **Word timing fixes empty or missing lyrics itself.** When you add word timing to a song whose lyrics file is
+  empty or missing, Zilcho Subs now makes new lyrics from the song and adds word timing in the same pass, instead
+  of skipping it. The song's Add word timing buttons always do this; the folder button does it when "Also make
+  lyrics" is ticked.
+
 ## 1.5.0 (December 6, 2026)
 
 - **Purple folders for sing-along music.** A folder glows **purple** when every song in it is word-by-word

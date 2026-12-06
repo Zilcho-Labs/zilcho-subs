@@ -553,7 +553,7 @@ def create_app(config=None,media=None,password=None,run_workers=True):
         for path in dict.fromkeys(data.paths):
             try:
                 media_path(root,path,file=True,kinds=AUDIO)
-                ids.append(store.enqueue('lyrics',{'path':path,'mode':'align','settings':settings}))
+                ids.append(store.enqueue('lyrics',{'path':path,'mode':'align','create':True,'settings':settings}))
             except (ValueError,OSError) as error:
                 errors.append({'path':path,'error':str(error)})
                 if 'Queue is full' in str(error): break
