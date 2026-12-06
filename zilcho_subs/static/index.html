@@ -72,10 +72,11 @@
         <li><button type="button" class="legend-btn" data-status="grey" aria-pressed="false"><span class="dot grey" aria-hidden="true"></span>Grey: none done</button></li>
         <li><button type="button" class="legend-btn" data-status="blue" aria-pressed="false"><span class="dot glow-blue" aria-hidden="true"></span>Blue: some done</button></li>
         <li><button type="button" class="legend-btn" data-status="green" aria-pressed="false"><span class="dot glow-green" aria-hidden="true"></span>Green: all done</button></li>
+        <li><button type="button" class="legend-btn" data-status="purple" aria-pressed="false"><span class="dot glow-purple" aria-hidden="true"></span>Purple: all word-by-word</button></li>
         <li><button type="button" class="legend-btn" data-status="yellow" aria-pressed="false"><span class="dot glow-yellow" aria-hidden="true"></span>Yellow: in queue</button></li>
         <li><button type="button" class="legend-btn" data-status="red" aria-pressed="false"><span class="dot glow-red" aria-hidden="true"></span>Red: problem</button></li>
       </ul>
-      <span class="tip" tabindex="0" aria-label="More information" data-tip="Click any colour to filter folders by status (click again to show all). A folder shows the most urgent colour inside it: red, yellow, green, blue, then grey.">?</span>
+      <span class="tip" tabindex="0" aria-label="More information" data-tip="Click any colour to filter folders by status (click again to show all). A folder shows the most urgent colour inside it: red, yellow, purple or green, blue, then grey. Green means every video has subtitles and every song has lyrics. Purple means that, and every song is also word-by-word (sing-along) or instrumental.">?</span>
     </div>
   </header>
 
@@ -119,8 +120,8 @@
           <div class="folder-head">
             <h2 id="folders-heading">Folders</h2>
             <input type="search" id="folder-search" class="folder-search" placeholder="Search folders &amp; files…" aria-label="Search all folders in this collection" autocomplete="off" spellcheck="false">
-            <label class="check"><input type="checkbox" id="hide-done"> Hide completed</label>
-            <span class="tip right" tabindex="0" aria-label="More information" data-tip="Hides folders and files where every chosen subtitle language and lyrics are already done. Nothing on disk changes.">?</span>
+            <label class="list-select hide-pick">Hide <select id="hide-mode" aria-label="Hide finished folders and files"><option value="">Nothing</option><option value="done">Completed (lyrics and subtitles)</option><option value="full">Completed and word-by-word</option></select></label>
+            <span class="tip right" tabindex="0" aria-label="More information" data-tip="Completed hides folders and files where every chosen subtitle language and every song's lyrics are done. Completed and word-by-word is for sing-along libraries: it hides only purple folders (all songs word-by-word or instrumental) and folders with just videos that have subtitles. A folder with music that has plain lyrics stays visible. Nothing on disk changes.">?</span>
             <button type="button" id="folder-select-mode" class="secondary">Select Folders</button>
             <button type="button" id="folder-all" class="quiet">Select All</button>
           </div>

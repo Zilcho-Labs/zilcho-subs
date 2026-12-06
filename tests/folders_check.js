@@ -56,3 +56,23 @@ same(ctx.wordsLines({ time: 1, missing: 0, done: 0, other: 0, already: 0 }), ['1
 same(ctx.wordsCount(found, false), 14);
 same(ctx.wordsCount(found, true), 19);
 console.log('ok words');
+// purple: every song word-by-word (or instrumental)
+same(ctx.folderState(F('purple', { songs: 2, songs_done: 2, songs_full: 2 })), 'All word-by-word');
+same(ctx.folderNeed(F('green', { songs: 3, songs_done: 3, songs_full: 1 })), '2 songs are not word-by-word yet');
+same(ctx.folderNeed(F('purple', { songs: 2, songs_done: 2, songs_full: 2 })), 'Nothing to add');
+assert.ok(ctx.shownFolders([{ path: 'p' }, { path: 'g' }, { path: 'b' }], { p: F('purple'), g: F('green'), b: F('blue') }, 'done', '').folders.length === 1);
+// two ways to hide finished folders
+{
+  const entries = ['movies', 'mixed', 'sing', 'blue'].map(path => ({ path }));
+  const data = { movies: F('green', { videos: 3, videos_done: 3 }), mixed: F('green', { videos: 1, videos_done: 1, songs: 2, songs_done: 2, songs_full: 1 }),
+                 sing: F('purple', { songs: 2, songs_done: 2, songs_full: 2 }), blue: F('blue', { videos: 2, videos_done: 1 }) };
+  const names = mode => ctx.shownFolders(entries, data, mode, '').folders.map(e => e.path).join();
+  same(names(''), 'movies,mixed,sing,blue');
+  same(names('done'), 'blue');                 // everything with lyrics and subtitles is hidden
+  same(names('full'), 'mixed,blue');           // the mixed folder has music that is not word-by-word: it stays
+}
+assert.ok(ctx.fileDone({ kind: 'song', status: { lyrics: true, enhanced: false } }, 'done'));
+assert.ok(!ctx.fileDone({ kind: 'song', status: { lyrics: true, enhanced: false } }, 'full'));
+assert.ok(ctx.fileDone({ kind: 'song', status: { lyrics: true, enhanced: true } }, 'full'));
+assert.ok(ctx.fileDone({ kind: 'song', status: { lyrics: false, instrumental: true } }, 'full'));
+assert.ok(ctx.fileDone({ kind: 'video', status: { subs: ['en'], missing: [] } }, 'full'));

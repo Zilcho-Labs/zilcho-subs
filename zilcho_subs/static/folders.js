@@ -5,7 +5,7 @@
 
 // ----- pure helpers -----
 const several=(n,word,words)=>n.toLocaleString()+' '+(n===1?word:(words||word+'s'));
-const FOLDER_STATES={green:'All done',blue:'Some done',grey:'None yet',yellow:'Waiting in the queue',red:'A problem'};
+const FOLDER_STATES={purple:'All word-by-word',green:'All done',blue:'Some done',grey:'None yet',yellow:'Waiting in the queue',red:'A problem'};
 const folderState=(f,counting)=>f?FOLDER_STATES[f.colour]:counting?'Counting…':'No videos or songs';
 function folderNeed(f){
  if(!f)return'';
@@ -13,19 +13,31 @@ function folderNeed(f){
  const videos=f.videos-f.videos_done,songs=f.songs-f.songs_done,out=[];
  if(videos)out.push(several(videos,'video')+(videos===1?' needs':' need')+' subtitles');
  if(songs)out.push(several(songs,'song')+(songs===1?' needs':' need')+' lyrics');
+ if(!out.length&&f.songs&&f.songs_full<f.songs){const rest=f.songs-f.songs_full;return several(rest,'song')+(rest===1?' is':' are')+' not word-by-word yet';}
  return out.join(', ')||'Nothing to add';}
 function folderCounts(f){
  if(!f)return'';
  const out=[];
  if(f.videos)out.push(several(f.videos,'video')+', '+f.videos_done.toLocaleString()+' done');
- if(f.songs)out.push(several(f.songs,'song')+', '+f.songs_done.toLocaleString()+' done');
+ if(f.songs)out.push(several(f.songs,'song')+', '+f.songs_done.toLocaleString()+' done'+(f.songs_done?', '+(f.songs_full||0).toLocaleString()+' word-by-word':''));
  return out.join(' · ');}
 // A file with nothing left to add.
-function fileDone(f){const s=f.status;if(!s)return false;return f.kind==='video'?s.subs.length>0&&!s.missing.length:f.kind==='song'&&(!!s.lyrics||!!s.instrumental);}
+// mode 'full' (Hide completed and word-by-word): a song also needs word-by-word lyrics, or to be instrumental.
+function fileDone(f,mode){const s=f.status;if(!s)return false;
+ if(f.kind==='video')return s.subs.length>0&&!s.missing.length;
+ if(f.kind!=='song')return false;
+ return mode==='full'?!!(s.enhanced||s.instrumental):!!(s.lyrics||s.instrumental);}
+// Hide completed has two ways: 'done' hides green and purple folders; 'full' hides purple folders and folders with
+// only videos that are green (a movie or show folder cannot be word-by-word), but keeps a green folder that has music.
+function folderHidden(f,mode){
+ if(!mode||!f)return false;
+ if(f.colour==='purple')return true;
+ if(f.colour!=='green')return false;
+ return mode==='done'||mode===true||!f.songs;}
 function shownFolders(entries,data,hide,colourFilter){
  const folders=entries.filter(e=>{
   const c=data[e.path]?data[e.path].colour:'grey';
-  if(hide&&c==='green')return false;
+  if(hide&&folderHidden(data[e.path],hide))return false;
   if(colourFilter&&c!==colourFilter)return false;
   return true;
  });
@@ -56,7 +68,7 @@ const wordsCount=(r,create)=>r.time+(create?r.missing:0);
 // ----- the page -----
 let folderData={},folderToken=0,hiddenFiles=0,folderPath=null,recountTimer=null,folderColourFilter='',selectingFolders=false;
 const pickedFolders=new Set();
-let hideDone=typeof readPref==='function'&&readPref('hideDone','')==='1';
+let hideDone=typeof readPref==='function'?(readPref('hideMode','')||(readPref('hideDone','')==='1'?'done':'')):'';   // '', 'done' or 'full'
 
 const SVG='http://www.w3.org/2000/svg';
 function folderIcon(){
@@ -88,7 +100,7 @@ function folderCard(entry){
  const info=node('span',undefined,'card-info'),status=node('span',undefined,'card-status');
  status.append(node('span',undefined,'dot '+cls),node('span',folderState(f,counting)));
  info.append(node('span',entry.name,'card-name'),status);
- if(f)info.append(node('span',folderNeed(f),'badge'+(f.colour==='green'?' none':f.failed?' bad':' need')),node('span',folderCounts(f),'card-meta'));
+ if(f)info.append(node('span',folderNeed(f),'badge'+(f.colour==='green'||f.colour==='purple'?' none':f.failed?' bad':' need')),node('span',folderCounts(f),'card-meta'));
  if(f&&f.unchecked){const note=node('span','Not all checked','card-meta');note.title='Some videos here have not been looked inside yet. Open Library Status and check them.';info.append(note);}
  open.append(folderIcon(),info);card.append(open);return card;}
 function updateSelectBarHeight(){
@@ -210,8 +222,8 @@ function wireJumpToTop(){
  update();}
 
 if(typeof document!=='undefined'&&document.getElementById&&document.getElementById('folder-grid')){
- $('#hide-done').checked=hideDone;
- $('#hide-done').onchange=()=>{hideDone=$('#hide-done').checked;savePref('hideDone',hideDone?'1':'');libraryList.set([]);renderFolders();};
+ $('#hide-mode').value=hideDone;
+ $('#hide-mode').onchange=()=>{hideDone=$('#hide-mode').value;savePref('hideMode',hideDone);savePref('hideDone','');libraryList.set([]);renderFolders();};
  $('#folder-make').onclick=()=>makeForFolders().catch(e=>toast(e.message));
  $('#folder-words').onclick=()=>wordsForFolders().catch(e=>toast(e.message));
  $('#folder-select-mode').onclick=()=>{selectingFolders=!selectingFolders;renderFolders();};

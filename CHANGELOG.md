@@ -4,6 +4,17 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.5.0 (December 6, 2026)
+
+- **Purple folders for sing-along music.** A folder glows **purple** when every song in it is word-by-word
+  (enhanced) or instrumental, on top of everything having lyrics or subtitles. Green still means every video has
+  subtitles and every song has lyrics. A green folder now says how many songs are not word-by-word yet, cards
+  show how many songs are word-by-word, and the colour row has a Purple filter.
+- **Two ways to hide finished folders.** "Hide completed" is now a choice: **Completed (lyrics and subtitles)**
+  hides green and purple folders; **Completed and word-by-word** hides purple folders and green folders that
+  have only videos (a movie or show cannot be word-by-word), but keeps a green folder that has music which is not
+  word-by-word yet. The same choice applies to files in the list. Your old setting carries over.
+
 ## 1.4.0 (December 6, 2026)
 
 - **Look up song lyrics online first (off by default).** In Settings, tick **Look for song lyrics online

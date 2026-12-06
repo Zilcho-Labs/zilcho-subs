@@ -1,6 +1,6 @@
 /* Unified Forge-inspired glass layout in Zilcho Subs' ocean-navy & bright-teal palette. */
 :root {
-  --blue: #4aa3ff; --green: #3ddc84; --yellow: #ffcf4a; --red: #ff5d6c; --grey: #7d8799;
+  --blue: #4aa3ff; --green: #3ddc84; --purple: #b98aff; --yellow: #ffcf4a; --red: #ff5d6c; --grey: #7d8799;
   --edge: rgba(255, 255, 255, 0.10); --edge-strong: rgba(255, 255, 255, 0.22);
   --glass: rgba(12, 28, 50, 0.72);
 }
@@ -75,6 +75,7 @@ body.queue-open .jump-to-top { display: none; }
 /* folders & search bar */
 .glow-blue   { --glow: var(--blue);   --folder: #4aa3ff; --folder-dark: #2b6fc0; }
 .glow-green  { --glow: var(--green);  --folder: #3ddc84; --folder-dark: #23995a; }
+.glow-purple { --glow: var(--purple); --folder: #b98aff; --folder-dark: #7c4fc9; }   /* sing-along folders: purple on purpose */
 .glow-yellow { --glow: var(--yellow); --folder: #ffcf4a; --folder-dark: #c99a1c; }
 .glow-red    { --glow: var(--red);    --folder: #ff5d6c; --folder-dark: #b93544; }
 .grey        { --glow: transparent;   --folder: #8a93a6; --folder-dark: #5c6578; }
@@ -115,18 +116,18 @@ body.has-select-bar #toast { bottom: calc(var(--select-bar-h, 74px) + 32px); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .card { position: relative; background: var(--glass); border: 1px solid var(--edge); border-radius: 16px; padding: 14px 10px; display: flex; text-align: center; transition: transform .12s ease, border-color .15s ease; }
 .card:hover { transform: translateY(-1px); border-color: var(--edge-strong); }
-.card.glow-blue, .card.glow-green, .card.glow-yellow, .card.glow-red {
+.card.glow-blue, .card.glow-green, .card.glow-purple, .card.glow-yellow, .card.glow-red {
   border-color: color-mix(in srgb, var(--glow) 55%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--glow) 22%, transparent); }
 .card.selected { outline: 2px solid var(--accent); }
 .card-open { background: transparent; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: 6px 4px 0; font-weight: 400; }
 .folder-svg { width: 88px; height: 74px; }
-.glow-blue .folder-svg, .glow-green .folder-svg, .glow-yellow .folder-svg, .glow-red .folder-svg { filter: drop-shadow(0 0 10px var(--glow)); }
+.glow-blue .folder-svg, .glow-green .folder-svg, .glow-purple .folder-svg, .glow-yellow .folder-svg, .glow-red .folder-svg { filter: drop-shadow(0 0 10px var(--glow)); }
 .card-info { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; min-width: 0; }
 .card-name { font-weight: 600; font-size: 0.94rem; overflow-wrap: anywhere; }
 .card-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); }
 .card-meta { font-size: 0.76rem; color: var(--muted); }
 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; flex: none; background: var(--grey); border: 1px solid var(--edge-strong); }
-.dot.glow-blue, .dot.glow-green, .dot.glow-yellow, .dot.glow-red { background: var(--glow); border-color: transparent; box-shadow: 0 0 9px 1px var(--glow); }
+.dot.glow-blue, .dot.glow-green, .dot.glow-purple, .dot.glow-yellow, .dot.glow-red { background: var(--glow); border-color: transparent; box-shadow: 0 0 9px 1px var(--glow); }
 .badge { display: inline-block; font-size: 0.74rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(61, 220, 132, 0.14); color: var(--green); border: 1px solid rgba(61, 220, 132, 0.4); }
 .badge.need { background: rgba(79, 227, 238, 0.12); color: #8ef2fa; border-color: rgba(79, 227, 238, 0.38); }
 .badge.none { background: rgba(255, 255, 255, 0.06); color: var(--muted); border-color: var(--edge); }

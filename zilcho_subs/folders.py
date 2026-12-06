@@ -48,7 +48,8 @@ def _colour(entry):
     if entry["active"]:
         return "yellow"
     if total and done == total:
-        return "green"
+        # Everything has lyrics or subtitles. Purple: every song is also word-by-word (or instrumental).
+        return "purple" if entry["songs"] and entry["songs_full"] == entry["songs"] else "green"
     return "blue" if done else "grey"
 
 
@@ -59,20 +60,24 @@ def overview(store, root, path="", library=None, refresh=False):
     active, failed = _work(store)
     prefix = path.strip("/") + "/" if path.strip("/") else ""
     folders = {}
-    totals = {"videos": 0, "videos_done": 0, "songs": 0, "songs_done": 0, "queued": 0}
+    totals = {"videos": 0, "videos_done": 0, "songs": 0, "songs_done": 0, "songs_full": 0, "queued": 0}
+    # Songs that are word-by-word ("enhanced"), or instrumental and so need no words.
+    full = {path for path, _lyrics, enhanced, _lrc in data["_songs"] if enhanced} | data["_instrumental"]
     for file, video, done in _files(data):
         kind = "videos" if video else "songs"
         totals[kind] += 1
         totals[kind + "_done"] += done
+        totals["songs_full"] += (not video) and file in full
         totals["queued"] += file in active
         if not file.startswith(prefix) or "/" not in file[len(prefix):]:
             continue
         child = prefix + file[len(prefix):].split("/", 1)[0]
         entry = folders.setdefault(child, {"videos": 0, "videos_done": 0, "songs": 0,
-                                           "songs_done": 0, "active": 0, "failed": 0,
-                                           "unchecked": 0})
+                                           "songs_done": 0, "songs_full": 0, "active": 0,
+                                           "failed": 0, "unchecked": 0})
         entry[kind] += 1
         entry[kind + "_done"] += done
+        entry["songs_full"] += (not video) and file in full
         entry["active"] += file in active
         entry["failed"] += file in failed or file in data["_bad"]
         entry["unchecked"] += file in data["_unchecked"]

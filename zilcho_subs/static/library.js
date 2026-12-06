@@ -102,7 +102,7 @@ async function libraryArranged(p){
  else items=libraryEntries.filter(f=>kindAllows(f,libraryKind));
  if(typeof renderFolders==='function'){// folders are cards above the list; Hide completed drops finished files
   if(!searching)items=items.filter(f=>f.kind!=='folder');
-  const before=items.length;if(hideDone)items=items.filter(f=>!fileDone(f));hiddenFiles=before-items.length;renderFolders();}
+  const before=items.length;if(hideDone)items=items.filter(f=>!fileDone(f,hideDone));hiddenFiles=before-items.length;renderFolders();}
  const list=libraryArrange(items,{filter:p.filter,sort:p.sort,searching});
  for(const f of list)if(isPickable(f))libraryFileKinds.set(f.path,f.kind);
  return {list,note};}

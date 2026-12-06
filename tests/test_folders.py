@@ -185,3 +185,23 @@ def test_embedded_check_and_audit_preserve_instrumental_mark(setup, monkeypatch)
     assert c.get('/api/state/audit', params={'state': 'missing', 'kind': 'song', 'paths': 'true'}).json()['paths'] == [
         'music/Album/Nothing.mp3'
     ]
+
+
+def test_a_folder_glows_purple_when_every_song_is_word_by_word_or_instrumental(setup):
+    c, root, _store = setup
+    album = root / 'music' / 'Sing'
+    write(album / 'A.flac')
+    write(album / 'A.lrc', b'[00:01.00]hi\n')
+    write(album / 'A.words.lrc', b'[00:01.00]<00:01.00>hi\n')
+    write(album / 'B.flac')
+    c.post('/api/instrumental', json={'paths': ['music/Sing/B.flac'], 'value': True})
+    found = folders(c, 'music')['folders']['music/Sing']
+    assert found['colour'] == 'purple' and found['songs'] == 2 and found['songs_full'] == 2
+    write(album / 'C.flac')
+    write(album / 'C.lrc', b'[00:01.00]plain line\n')                       # lyrics, but not word-by-word
+    found = folders(c, 'music')['folders']['music/Sing']
+    assert found['colour'] == 'green' and found['songs_done'] == 3 and found['songs_full'] == 2
+    write(album / 'C.words.lrc', b'[00:01.00]<00:01.00>plain\n')
+    assert folders(c, 'music')['folders']['music/Sing']['colour'] == 'purple'
+    write(album / 'D.flac')                                                  # a song with nothing: not done at all
+    assert folders(c, 'music')['folders']['music/Sing']['colour'] == 'blue'
