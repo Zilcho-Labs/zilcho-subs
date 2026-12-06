@@ -404,11 +404,18 @@ def test_empty_lyrics_file_with_only_tags_is_replaced_and_not_found_again(music,
     assert not (root / 'music' / 'Song.AI.lrc').exists()
 
 
-def test_lrc_with_untimed_text_is_left_alone(music):
+def test_lrc_with_untimed_text_gets_timed_lyrics_beside_it(music):
     store, root, _song = music
     (root / 'music' / 'Song.lrc').write_text('just some words\nmore words\n', encoding='utf-8')
-    store.enqueue('lyrics', {'path': 'music/Song.flac', 'mode': 'align', 'settings': store.settings().model_dump()})
+    spec = {'path': 'music/Song.flac', 'mode': 'align', 'settings': store.settings().model_dump()}
+    store.enqueue('lyrics', spec)
     job = store.claim()
     process_lyrics(store, job, root, FakeEngine(), lambda _p: INFO, extract_fake)
-    assert store.job(job['id'])['status'] == 'skipped'
-    assert (root / 'music' / 'Song.lrc').read_text(encoding='utf-8').startswith('just some')
+    assert store.job(job['id'])['status'] == 'completed'
+    new = store.claim()
+    assert new['spec']['regenerate'] is True
+    process_lyrics(store, new, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert store.job(new['id'])['status'] == 'completed'
+    assert (root / 'music' / 'Song.lrc').read_text(encoding='utf-8').startswith('just some')   # the owner's text is kept
+    assert 'Hello' in (root / 'music' / 'Song.AI.lrc').read_text(encoding='utf-8')
+    assert (root / 'music' / 'Song.words.lrc').is_file()

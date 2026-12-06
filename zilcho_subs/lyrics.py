@@ -348,15 +348,24 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
     def skip(why):
         store.update(job['id'], status='skipped', progress=100, stage=why)
 
-    source = next((p for p in (song.with_name(song.stem + s) for s in ('.lrc', '.AI.lrc'))
-                   if p.is_file() and not p.is_symlink()), None)
-    def make_instead(name):
+    found = [p for p in (song.with_name(song.stem + s) for s in ('.lrc', '.AI.lrc')) if p.is_file() and not p.is_symlink()]
+
+    def has_times(path):
+        try:
+            return path.stat().st_size <= 500_000 and any(
+                text for _at, text in align.read(path.read_text(encoding='utf-8-sig'))[1])
+        except (OSError, ValueError):
+            return False
+
+    # Prefer a file that really has line times (the new lyrics may sit beside an old untimed .lrc).
+    source = next((p for p in found if has_times(p)), found[0] if found else None)
+    def make_instead(name, regenerate=False):
         # Lyrics are missing or empty: make them (with word timing) in a new job, unless one is already on it.
         if any(j['spec'].get('path') == spec['path'] and j['spec'].get('mode') != 'align' and j['id'] != job['id']
                and j['status'] in ('queued', 'running', 'paused') for j in store.jobs()):
             return skip(name + ': new lyrics for this song are already being made')
         try:
-            store.enqueue('lyrics', {'path': spec['path'], 'regenerate': False,
+            store.enqueue('lyrics', {'path': spec['path'], 'regenerate': regenerate,
                                      'settings': {**spec['settings'], 'lyrics_words': True}})
         except ValueError:
             return skip(name + ': the queue is full, press Add word timing again later')
@@ -374,7 +383,8 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
         # The lyrics file is empty (nothing to time): always make real lyrics here, with word timing.
         if any(line.strip() and not (line.strip().startswith('[') and line.strip().endswith(']'))
                for line in content.splitlines()):
-            return skip(source.name + ' has lyric text but no line times, so it was left alone')
+            # Words but no times: keep that file as it is and make timed lyrics beside it (as Song.AI.lrc).
+            return make_instead(source.name + ' has words but no line times', True)
         # Blank or only tag lines (like [ti:Title]): nothing worth keeping. Remove it so the new lyrics take its place
         # instead of going aside, which would leave this empty file to be found again next time.
         source.unlink()

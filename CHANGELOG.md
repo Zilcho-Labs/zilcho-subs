@@ -4,6 +4,12 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.5.4 (December 6, 2026)
+
+- **Lyrics with words but no times are no longer skipped by word timing.** When a song's `.lrc` holds lyric text
+  without line times, it is kept as it is, and Zilcho Subs makes timed lyrics with word timing beside it
+  (`Song.AI.lrc` and `Song.words.lrc`). Pressing Add word timing again uses whichever file has real times.
+
 ## 1.5.3 (December 6, 2026)
 
 - **Word timing no longer repeats on empty lyrics.** A lyrics file that is blank or holds only tag lines (like

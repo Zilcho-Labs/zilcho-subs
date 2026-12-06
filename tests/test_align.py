@@ -132,3 +132,8 @@ def test_api_queues_align_jobs(tmp_path):
         reply = c.post('/api/lyrics/align', json={'paths': ['Song.flac', 'missing.flac']}).json()
         assert reply['count'] == 1 and reply['errors'][0]['path'] == 'missing.flac'
         assert app.state.store.job(reply['ids'][0])['spec']['mode'] == 'align'
+
+
+def test_a_timed_ai_lrc_is_used_when_the_plain_lrc_has_no_times(tmp_path):
+    job, media, _store = run(tmp_path, {'Song.lrc': 'just words\n', 'Song.AI.lrc': LRC})
+    assert job['status'] == 'completed' and (media / 'Song.words.lrc').is_file()
