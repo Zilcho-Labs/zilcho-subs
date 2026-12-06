@@ -116,7 +116,7 @@ def test_word_timing_for_folders_counts_then_queues_only_what_was_asked(setup):
         assert r.status_code == 200, r.text
         return r.json()
 
-    assert ask() == {'time': 2, 'missing': 1, 'done': 2, 'other': 1, 'already': 0, 'queued': 0, 'left_out': 0}
+    assert ask() == {'time': 2, 'missing': 1, 'done': 2, 'other': 1, 'already': 0, 'instrumental': 0, 'queued': 0, 'left_out': 0}
     assert store.jobs() == []
     assert ask(confirm=True)['queued'] == 2
     jobs = {j['spec']['path']: j['spec'] for j in store.jobs()}
@@ -142,3 +142,46 @@ def test_word_timing_for_folders_reports_a_full_queue_and_needs_sign_in(setup, m
     assert done['queued'] == 0 and done['left_out'] == 2
     c.post('/api/logout', json={})
     assert c.post('/api/library/folders/words', json={'paths': ['music']}).status_code == 401
+
+
+def test_instrumental_songs_count_as_done_so_the_folder_turns_green(setup):
+    c, root, store = setup
+    write(root / 'music' / 'Solo' / 'Sung.flac')
+    write(root / 'music' / 'Solo' / 'Sung.lrc', b'[00:01.00]hi\n')
+    write(root / 'music' / 'Solo' / 'Quiet.flac')
+    assert folders(c, 'music')['folders']['music/Solo']['colour'] == 'blue'
+    assert c.post('/api/instrumental', json={'paths': ['music/Solo/Quiet.flac', '../nope.flac'], 'value': True}).json() == {'count': 1}
+    album = folders(c, 'music')['folders']['music/Solo']
+    assert album['colour'] == 'green' and album['songs_done'] == 2
+    listed = {e['name']: e['status'] for e in c.get('/api/music/browse', params={'path': 'music/Solo'}).json()['entries']}
+    assert listed['Quiet.flac']['instrumental'] and not listed['Quiet.flac']['lyrics'] and not listed['Sung.flac']['instrumental']
+    # nothing is made for it: not by the folder button, and not counted as missing lyrics
+    assert c.post('/api/library/folders/queue', json={'paths': ['music/Solo']}).json()['songs'] == 0
+    assert c.get('/api/coverage', params={'refresh': True}).json()['instrumental'] == 1
+    # real lyrics later win; unmarking turns it back to missing
+    c.post('/api/instrumental', json={'paths': ['music/Solo/Quiet.flac'], 'value': False})
+    assert folders(c, 'music')['folders']['music/Solo']['colour'] == 'blue'
+    assert not (root / 'music' / 'Solo' / 'Quiet.instrumental').exists()   # never a file next to the song
+
+
+def test_embedded_check_and_audit_preserve_instrumental_mark(setup, monkeypatch):
+    from zilcho_subs import embedded, monitor
+    c, root, store = setup
+    write(root / 'music' / 'Solo' / 'Quiet.flac')
+    monkeypatch.setattr(embedded, 'probe_embedded', lambda _p: {'subs': [], 'lyrics': False, 'synced': False, 'error': ''})
+    # Audit first sees it as missing lyrics
+    monitor.audit_library(store, root, now=1000)
+    monitor.audit_library(store, root, now=2000)
+    before = c.get('/api/state/audit', params={'kind': 'song'}).json()
+    q_before = next(i for i in before['items'] if i['path'] == 'music/Solo/Quiet.flac')
+    assert q_before['state'] == 'missing' and q_before['missing'] == ['lyrics']
+    # Mark instrumental: /api/embedded/check and /api/state/audit must both keep it instrumental & complete
+    assert c.post('/api/instrumental', json={'paths': ['music/Solo/Quiet.flac'], 'value': True}).json() == {'count': 1}
+    checked = c.post('/api/embedded/check', json={'paths': ['music/Solo/Quiet.flac'], 'force': True}).json()
+    assert checked['statuses']['music/Solo/Quiet.flac']['instrumental'] is True
+    after = c.get('/api/state/audit', params={'kind': 'song'}).json()
+    q_after = next(i for i in after['items'] if i['path'] == 'music/Solo/Quiet.flac')
+    assert q_after['state'] == 'complete' and q_after['missing'] == [] and q_after['status']['instrumental'] is True
+    assert c.get('/api/state/audit', params={'state': 'missing', 'kind': 'song', 'paths': 'true'}).json()['paths'] == [
+        'music/Album/Nothing.mp3'
+    ]

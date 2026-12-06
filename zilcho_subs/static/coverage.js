@@ -99,7 +99,8 @@ function renderCoverage(){
  if(!d.songs){lyrics.replaceChildren(node('p','No songs found in this collection.','muted empty'));return;}
  lyrics.replaceChildren(
   coverageRow('Lyrics',d.lyrics,generateButton(generateLabel('lyrics','',d.lyrics.missing,'song'),d.lyrics.missing,{what:'lyrics'},'song'),'song'),
-  coverageRow('Enhanced LRC',d.enhanced,generateButton(generateLabel('enhanced lyrics','',d.enhanced.missing,'song'),d.enhanced.missing,{what:'enhanced'},'song'),'song'));
+  coverageRow('Enhanced LRC',d.enhanced,generateButton(generateLabel('enhanced lyrics','',d.enhanced.missing,'song'),d.enhanced.missing,{what:'enhanced'},'song'),'song'),
+  ...(d.instrumental?[node('p',several(d.instrumental,'instrumental song')+' with no singing '+(d.instrumental===1?'is':'are')+' left out of these numbers.','small muted')]:[]));
 }
 
 $('#coverage-refresh').onclick=()=>loadCoverage(true);

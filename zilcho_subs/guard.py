@@ -42,6 +42,7 @@ GET /api/jobs/[^/]+/(quality|subtitles/[^/]+|download/[^/]+)
 GET /api/lyrics/[^/]+/file/[^/]+
 POST /api/(jobs|jobs/batch|lyrics|lyrics/batch|subtitles|embedded/check)
 POST /api/library/folders/(queue|words)
+POST /api/instrumental
 POST /api/coverage/(generate|inside)
 POST /api/jobs/(cleanup|selection)
 POST /api/jobs/[^/]+/(cancel|retry|archive|unarchive|remove|subtitles/[^/]+)

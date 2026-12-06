@@ -33,7 +33,8 @@ function libraryMatch(f,flt){
  if(flt==='v:missing')return f.kind==='video'&&s.missing.length>0;
  if(flt==='v:none')return f.kind==='video'&&!s.subs.length;
  if(flt.startsWith('v:missing:'))return f.kind==='video'&&s.missing.includes(flt.slice(10));
- if(flt==='s:missing')return f.kind==='song'&&!s.lyrics;
+ if(flt==='s:missing')return f.kind==='song'&&!s.lyrics&&!s.instrumental;
+ if(flt==='s:instrumental')return f.kind==='song'&&!!s.instrumental;
  if(flt==='s:plain')return f.kind==='song'&&!s.enhanced;
  if(flt==='s:has')return f.kind==='song'&&!!s.lyrics;
  if(flt==='v:embedded')return f.kind==='video'&&s.source==='embedded';
@@ -58,7 +59,7 @@ async function libraryRetryScan(file){
   if(r.statuses&&r.statuses[file.path]){file.status=r.statuses[file.path];libraryList.redraw();}}
  catch(e){toast(e.message);}}
 // How much a file still needs (bigger = more): videos by missing languages, songs by lyrics.
-const needScore=f=>!f.status?-1:f.kind==='song'?(!f.status.lyrics?2:!f.status.enhanced?1:0):f.status.missing.length+(f.status.subs.length?0:1);
+const needScore=f=>!f.status?-1:f.kind==='song'?(!f.status.lyrics?(f.status.instrumental?0:2):!f.status.enhanced?1:0):f.status.missing.length+(f.status.subs.length?0:1);
 function libraryCompare(sort){return sort==='name_desc'?(a,b)=>byName(b,a):sort==='missing'?(a,b)=>(needScore(b)-needScore(a))||byName(a,b):byName;}
 // Filter, then sort: folders first, search results keep the server's best-match order on the default sort.
 function libraryArrange(items,{filter='',sort='name',searching=false}={}){
@@ -69,6 +70,7 @@ function libraryArrange(items,{filter='',sort='name',searching=false}={}){
 function countKinds(list){const n={video:0,song:0};for(const f of list)if(isPickable(f))n[f.kind]++;return n;}
 function splitKeys(keys,kinds){return {videos:keys.filter(k=>kinds.get(k)==='video'),songs:keys.filter(k=>kinds.get(k)==='song')};}
 const WORD_TIMING_TIP='Makes your existing line-by-line lyrics light up word by word. Your words and line times stay the same; only a Song.words.lrc file is added. It runs on the processor and can take several minutes a song.';
+const INSTRUMENTAL_TIP='Marks this song as instrumental (no singing) so it counts as done and its folder can turn green. Your music file is never modified. If you later run Make lyrics and singing is found, this clears automatically.';
 // Songs whose own .lrc is only line-timed.
 function canTimeWords(status){return !!status&&!status.enhanced&&(status.files||[]).some(f=>f.toLowerCase().endsWith('.lrc'));}
 async function queueWordTiming(paths){
@@ -116,7 +118,7 @@ async function libraryServer(p){
 const libraryList=listView({el:$('#files'),name:'library',placeholder:'Search all folders in this collection',noun:['item','items'],
  filters:()=>[['','All files'],
   ...(libraryKind==='song'?[]:[['v:missing','Videos missing any of your subtitle languages'],...(state?state.settings.target_languages:[]).map(t=>['v:missing:'+t,'Videos missing '+langName(t)+' subtitles']),['v:none','Videos with no subtitles at all'],['v:embedded','Videos with embedded subtitles only']]),
-  ...(libraryKind==='video'?[]:[['s:missing','Songs missing lyrics'],['s:plain','Songs missing word-by-word (enhanced) lyrics'],['s:has','Songs with lyrics'],['s:embedded','Songs with embedded lyrics only']]),
+  ...(libraryKind==='video'?[]:[['s:missing','Songs missing lyrics'],['s:plain','Songs missing word-by-word (enhanced) lyrics'],['s:has','Songs with lyrics'],['s:instrumental','Instrumental songs (no singing)'],['s:embedded','Songs with embedded lyrics only']]),
   ['x:failed','Files where checking inside failed']],
  sorts:[['name','Name A–Z (best match first when searching)'],['name_desc','Name Z–A'],['missing','Needs subtitles or lyrics first']],
  key:f=>f.path,label:f=>f.name,path:f=>f.path,folder:f=>f.kind==='folder',
@@ -144,13 +146,19 @@ function libraryRow(file){
  if(file.status)text.append(statusChips(file.kind,file.status,()=>libraryRetryScan(file)));
  else if(file.kind==='subtitle'){const c=node('span',undefined,'chips');c.append(chip('Subtitle file'));text.append(c);}
  row.append(text);
- if(file.kind==='subtitle')row.append(action('Translate SRT',async()=>{$('#srt-path').value=file.path;$('#srt-file').value='';const code=file.name.split('.').slice(-2,-1)[0];if(code&&code.length<=3){$('#srt-source').value=code;renderSrtTargets();}chooseView('subtitles');}));
- else if(folder)row.append(action('Open',async()=>{libraryList.resetSearch();$('#browse-path').value=file.path;await browse();}));
+ const acts=node('div',undefined,'file-actions');
+ if(file.kind==='subtitle')acts.append(action('Translate SRT',async()=>{$('#srt-path').value=file.path;$('#srt-file').value='';const code=file.name.split('.').slice(-2,-1)[0];if(code&&code.length<=3){$('#srt-source').value=code;renderSrtTargets();}chooseView('subtitles');}));
+ else if(folder)acts.append(action('Open',async()=>{libraryList.resetSearch();$('#browse-path').value=file.path;await browse();}));
  else if(file.kind==='song'){
   if(canTimeWords(file.status)){const add=action('Add word timing',async()=>{await api('/lyrics/align',{paths:[file.path]});toast('Added to the queue. Your words stay the same; Song.words.lrc appears next to the song.');},'secondary');
-   const tip=node('span','?','tip right');tip.tabIndex=0;tip.dataset.tip=WORD_TIMING_TIP;row.append(add,tip);}
-  row.append(action('Make lyrics',async()=>{await api('/lyrics',{path:file.path,regenerate:$('#lyrics-regenerate').checked});toast('Added to the queue. The lyrics files appear next to the song when it finishes.');}));}
- else row.append(action('Make subtitles',async()=>{await api('/jobs',{path:file.path,...libraryOptions()});toast('Added to the subtitle queue.');}));
+   const tip=node('span','?','tip right');tip.tabIndex=0;tip.dataset.tip=WORD_TIMING_TIP;acts.append(add,tip);}
+  acts.append(action('Make lyrics',async()=>{await api('/lyrics',{path:file.path,regenerate:$('#lyrics-regenerate').checked});toast('Added to the queue. The lyrics files appear next to the song when it finishes.');}));
+  const quiet=!!(file.status&&file.status.instrumental);
+  if(quiet||(file.status&&!file.status.lyrics)){
+   acts.append(action(quiet?'Has singing':'Mark instrumental',async()=>{await api('/instrumental',{paths:[file.path],value:!quiet});await browse();toast(quiet?'Instrumental mark cleared. Press Make lyrics whenever you want to try again.':'Marked as instrumental: it now counts as done.');},'quiet'));
+   const itip=node('span','?','tip right');itip.tabIndex=0;itip.dataset.tip=INSTRUMENTAL_TIP;acts.append(itip);}}
+ else acts.append(action('Make subtitles',async()=>{await api('/jobs',{path:file.path,...libraryOptions()});toast('Added to the subtitle queue.');}));
+ row.append(acts);
  return row;}
 
 // ----- browsing -----

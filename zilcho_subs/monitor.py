@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 from .core import ACTIVE, ALIASES, AUDIO, VIDEO, allowed_hour, in_folders, library_folders, media_path
-from . import embedded, jellyfin, mediaserver
+from . import embedded, instrumental, jellyfin, mediaserver
 
 SUBTITLE_SUFFIXES = (".srt", ".ass", ".ssa", ".vtt", ".sub")
 KINDS = ("video", "song")
@@ -149,6 +149,8 @@ def audit_file(store, root, path, names, settings, now, generate=(), retry=False
                 return None
     # One light ffprobe per new or changed file (the answer is kept in app data).
     kind, missing, found = check(path, names, settings, embedded.check(store, root, relative))
+    if kind == "song" and missing and instrumental.is_marked(store, relative):
+        missing = []
     status = _job_status(store, job_id)
     wanted = signature(settings, kind)
     queued = None
@@ -253,15 +255,16 @@ def auto_kinds(settings):
 
 # The state a row shows now: a queued file follows its job until the next check
 # records the result, so the page and the status card always agree.
-_LIVE = ("CASE WHEN a.state='queued' THEN CASE WHEN j.status IN ('queued','running','cancelling','pausing','paused') THEN 'queued' "
+_LIVE = ("CASE WHEN a.kind='song' AND i.path IS NOT NULL THEN 'complete' "
+         "WHEN a.state='queued' THEN CASE WHEN j.status IN ('queued','running','cancelling','pausing','paused') THEN 'queued' "
          "WHEN j.status IN ('completed','skipped') THEN 'complete' WHEN j.status='failed' THEN 'failed' ELSE 'missing' END ELSE a.state END")
-_FROM = " FROM audit a LEFT JOIN jobs j ON j.id=a.job_id"
+_FROM = " FROM audit a LEFT JOIN jobs j ON j.id=a.job_id LEFT JOIN instrumental i ON i.path=a.path"
 
 
 def _row(row):
     value = {k: row[k] for k in ("path", "kind", "size", "mtime", "stable", "checked", "job_id", "signature")}
     value["state"] = row["live"]
-    value["missing"] = json.loads(row["missing"])
+    value["missing"] = [] if row["is_instrumental"] else json.loads(row["missing"])
     value["found"] = json.loads(row["found"])
     value["job_status"] = row["job_status"]
     return value
@@ -280,7 +283,7 @@ def _in_folders_sql(folders, column="a.path"):
 
 
 def _select(where=""):
-    return "SELECT a.*," + _LIVE + " AS live,j.status AS job_status" + _FROM + where
+    return "SELECT a.*," + _LIVE + " AS live,j.status AS job_status,(a.kind='song' AND i.path IS NOT NULL) AS is_instrumental" + _FROM + where
 
 
 def item(store, relative):

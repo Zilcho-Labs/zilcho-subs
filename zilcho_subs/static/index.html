@@ -36,11 +36,11 @@
       <a class="brand" href="/"><img class="brand-mark" src="/static/branding/mark.png" width="40" height="40" alt=""><span>Zilcho <b>Subs</b></span></a>
       <div class="top-stats" aria-label="Library summary">
         <div class="top-stat"><strong id="top-videos">-</strong><span>videos with subtitles</span></div>
-        <div class="top-stat"><strong id="top-songs">-</strong><span>songs with lyrics</span></div>
+        <div class="top-stat"><strong id="top-songs">-</strong><span>songs done</span></div>
         <div class="top-stat"><strong id="top-queue">-</strong><span>in the queue</span></div>
-        <div class="top-stat need"><strong id="top-need">-</strong><span>videos need subtitles</span></div>
+        <div class="top-stat need"><strong id="top-need">-</strong><span id="top-need-label">need work</span></div>
       </div>
-      <span class="tip" tabindex="0" aria-label="More information" data-tip="A video counts when it has every subtitle language you chose in Settings (beside it or inside it). A song counts when it has lyrics.">?</span>
+      <span class="tip" tabindex="0" aria-label="More information" data-tip="A video counts when it has every subtitle language you chose in Settings (beside it or inside it). A song counts when it has lyrics or is instrumental (no singing).">?</span>
       <div class="top-actions">
         <button type="button" class="who-link quiet" data-view="account" title="My Account">Signed in as <strong id="who-name">Admin</strong></button>
         <span class="pill" id="instance-status">Checking…</span>
@@ -51,7 +51,7 @@
 
     <nav>
       <button data-view="library">Library</button>
-      <button data-view="queue">History &amp; Quality</button>
+      <button data-view="queue">History</button>
       <button data-view="monitor">Library status</button>
       <button data-view="subtitles">Translate SRT</button>
       <button data-view="models">Models &amp; Languages</button>
@@ -96,7 +96,7 @@
               <button type="button" data-library-kind="song" aria-pressed="false">Songs</button>
             </div>
             <button type="button" class="quiet" id="library-options-toggle" aria-expanded="false" aria-controls="library-options">Options ▾</button>
-            <span class="tip left" tabindex="0" aria-label="More information" data-tip="Browse glowing folders or search across your collection. Your original videos and songs are never modified. Singing is harder to recognize than speech; edit finished lyrics in History &amp; Quality.">?</span>
+            <span class="tip left" tabindex="0" aria-label="More information" data-tip="Browse glowing folders or search across your collection. Your original videos and songs are never modified. Singing is harder to recognize than speech; edit finished lyrics in History.">?</span>
           </div>
           <span class="small library-note library-warning" hidden></span>
           <div id="library-options" class="library-options-panel" hidden>
@@ -117,20 +117,28 @@
 
         <div id="folder-section">
           <div class="folder-head">
-            <h2>Folders</h2>
+            <h2 id="folders-heading">Folders</h2>
             <input type="search" id="folder-search" class="folder-search" placeholder="Search folders &amp; files…" aria-label="Search all folders in this collection" autocomplete="off" spellcheck="false">
             <label class="check"><input type="checkbox" id="hide-done"> Hide completed</label>
             <span class="tip right" tabindex="0" aria-label="More information" data-tip="Hides folders and files where every chosen subtitle language and lyrics are already done. Nothing on disk changes.">?</span>
-            <button type="button" id="folder-make" class="primary" disabled>Make subtitles &amp; lyrics</button>
-            <span class="tip right" tabindex="0" aria-label="More information" data-tip="Tick folders, then press this. You are told how many videos and songs will be queued before anything starts. Existing subtitles are never replaced.">?</span>
-            <button type="button" id="folder-words" class="secondary" disabled>Add word timing</button>
-            <span class="tip right" tabindex="0" aria-label="More information" data-tip="Makes lyrics in the ticked folders light up word by word. Songs with line-by-line lyrics keep their words. You can also have new lyrics made for songs that have none. Videos are ignored.">?</span>
+            <button type="button" id="folder-select-mode" class="secondary">Select Folders</button>
             <button type="button" id="folder-all" class="quiet">Select All</button>
-            <button type="button" id="folder-clear" class="quiet" hidden>Clear Selection</button>
           </div>
+          <p class="small muted" id="folder-select-note" hidden>Tap any folder to tick or untick it. Press Done Selecting to open folders again.</p>
           <p class="small muted" id="hidden-note" role="status" hidden></p>
           <div class="cards" id="folder-grid"></div>
           <p class="small muted empty-note" id="folders-empty" hidden></p>
+        </div>
+
+        <div id="select-bar" class="select-bar glass" role="region" aria-label="Selected folders" hidden>
+          <strong id="select-count">0 folders selected</strong>
+          <div class="select-bar-actions">
+            <button type="button" id="folder-make" class="primary">Make subtitles &amp; lyrics</button>
+            <span class="tip" tabindex="0" aria-label="More information" data-tip="Tick folders, then press this. You are told how many videos and songs will be queued before anything starts. Existing subtitles are never replaced.">?</span>
+            <button type="button" id="folder-words" class="secondary">Add word timing</button>
+            <span class="tip" tabindex="0" aria-label="More information" data-tip="Makes lyrics in the ticked folders light up word by word. Songs with line-by-line lyrics keep their words. You can also have new lyrics made for songs that have none. Videos are ignored.">?</span>
+            <button type="button" id="folder-clear" class="quiet">Clear</button>
+          </div>
         </div>
 
         <div class="glass files-panel" id="files-panel">
@@ -146,7 +154,7 @@
       <section id="queue" class="view" hidden>
         <div class="subbar">
           <div class="seg" role="group" aria-label="History views">
-            <button type="button" id="queue-tab-jobs" data-queue-tab="jobs" class="active" aria-pressed="true">Recent &amp; Active Jobs</button>
+            <button type="button" id="queue-tab-jobs" data-queue-tab="jobs" class="active" aria-pressed="true">Jobs</button>
             <button type="button" id="queue-tab-completed" data-queue-tab="completed" aria-pressed="false">Subtitle Quality</button>
           </div>
           <button id="pause" class="secondary" data-admin>Pause queue</button>
@@ -169,8 +177,9 @@
           </div>
 
           <div class="panel">
+            <div class="seg seg-compact job-filter" id="job-filter" role="group" aria-label="Show jobs"></div>
             <div class="section-head">
-              <h2 id="jobs-title">Recent jobs <span class="tip left" tabindex="0" data-tip="Run next moves a waiting job ahead and pauses a running video at a saved speech checkpoint. Tick jobs to cancel, archive, or remove several at once.">?</span></h2>
+              <h2><span id="jobs-title">Recent jobs</span> <span class="tip left" tabindex="0" data-tip="Run next moves a waiting job ahead and pauses a running video at a saved speech checkpoint. Use Select jobs to cancel, archive, or remove several at once.">?</span></h2>
             </div>
             <div id="job-tools" class="job-tools"></div>
             <div id="jobs"></div>
@@ -577,6 +586,7 @@
   </div>
 
   <button type="button" id="queue-toggle" class="primary queue-toggle" aria-expanded="false" aria-controls="side-queue">Queue</button>
+  <button type="button" id="jump-to-top" class="jump-to-top" aria-label="Jump to Top" title="Jump to Top" hidden>↑</button>
 
   <footer class="foot">
     <span>Zilcho Subs <span id="version">v__VERSION__</span> · Local processing</span>

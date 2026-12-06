@@ -14,6 +14,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from . import instrumental
 from .core import AUDIO, JobPaused, Settings, media_path
 from .timing import display_width, is_hallucination, low_confidence
 
@@ -446,8 +447,12 @@ def process_lyrics(store, job, media_root, engine=None, probe_fn=None, extract_f
     words = [[max(0.0, a + offset), b + offset, text] for a, b, text in result['words'] if b + offset > 0]
     lines = lyric_lines(words)
     if not lines:
-        raise ValueError('No singing was recognized in this song, so no lyrics file was written')
+        # Nothing sung: remember it as an instrumental (no file is written) so the song counts as done.
+        instrumental.mark(store, spec['path'], 'auto')
+        store.update(job['id'], status='completed', progress=100, stage='No singing found: marked as instrumental')
+        return
     progress('Saving lyrics', 90)
+    instrumental.unmark(store, spec['path'])
     song = media_path(media_root, spec['path'], file=True, kinds=AUDIO)
     if (song.stat().st_size, song.stat().st_mtime_ns) != fingerprint:
         raise ValueError('The song file changed while it was being processed; try again')

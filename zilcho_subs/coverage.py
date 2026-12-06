@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import embedded
+from . import embedded, instrumental
 from .core import ACTIVE, AUDIO, VIDEO, library_folders, media_path
 from .status import song_status, video_status
 
@@ -79,6 +79,7 @@ def scan(store, root, library=None):
     # A file nobody has checked inside yet counts by its files alone, and a failed
     # check does too, so a bad file is never skipped.
     saved, now = embedded.snapshot(store), time.time()
+    marked, quiet = instrumental.snapshot(store), set()   # quiet: instrumental songs with no lyrics
     inside = {"checked": 0, "unchecked": 0, "failed": 0}
     for count, (folder, names, path) in enumerate(_walk(root, folders)):
         if count >= MAX_FILES:
@@ -97,7 +98,9 @@ def scan(store, root, library=None):
             for language in subs:
                 have[language] = have.get(language, 0) + 1
         else:
-            status = song_status(folder, path.stem, names, answer)
+            status = song_status(folder, path.stem, names, answer, relative in marked)
+            if status["instrumental"]:
+                quiet.add(relative)
             songs.append((relative, status["lyrics"], status["enhanced"], path.stem + ".lrc" in names))
 
     def share(n, total):
@@ -117,8 +120,10 @@ def scan(store, root, library=None):
         "targets": targets,
         "inside": {**inside, "total": inside["checked"] + inside["unchecked"] + inside["failed"], "used": settings.skip_existing},
         "subtitles": subtitles,
-        "lyrics": share(sum(1 for s in songs if s[1]), len(songs)),
-        "enhanced": share(sum(1 for s in songs if s[2]), len(songs)),
+        "lyrics": share(sum(1 for s in songs if s[1]), len(songs) - len(quiet)),   # instrumental songs need no lyrics
+        "enhanced": share(sum(1 for s in songs if s[2]), len(songs) - len(quiet)),
+        "instrumental": len(quiet),
+        "_instrumental": quiet,
         "_videos": videos,
         "_songs": songs,
         "_unchecked": unchecked,
@@ -176,6 +181,12 @@ def _recount(store, root, library, key, gate):
         log.exception("could not count the library in the background")
     finally:
         gate.release()
+
+
+def clear_cache():
+    """Counts are taken again at the next look (after a change the counts depend on)."""
+    with _lock:
+        _cache.clear()
 
 
 def warm(store, root):
@@ -274,7 +285,7 @@ def generate(store, root, what, language=None, library=None):
     elif what in ("lyrics", "enhanced"):
         active = _active(store, "lyrics")
         for path, lyrics, enhanced, has_lrc in data["_songs"]:
-            if (lyrics if what == "lyrics" else enhanced):
+            if (lyrics if what == "lyrics" else enhanced) or path in data["_instrumental"]:
                 continue
             pending = active.get(path, [])
             if what == "lyrics":

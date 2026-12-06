@@ -219,6 +219,7 @@ class Store:
               CREATE TABLE IF NOT EXISTS embedded(path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
                 result TEXT NOT NULL, checked REAL NOT NULL);
               CREATE TABLE IF NOT EXISTS monitor_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS instrumental(path TEXT PRIMARY KEY, source TEXT NOT NULL, marked REAL NOT NULL);
               CREATE TABLE IF NOT EXISTS quality(job_id TEXT NOT NULL, language TEXT NOT NULL, path TEXT NOT NULL,
                 words INTEGER NOT NULL, segments INTEGER NOT NULL, confidence REAL, updated REAL NOT NULL, PRIMARY KEY(job_id,language));
               CREATE TRIGGER IF NOT EXISTS quality_cleanup AFTER DELETE ON jobs BEGIN DELETE FROM quality WHERE job_id=old.id; END;

@@ -15,6 +15,7 @@ from pathlib import Path
 from . import embedded
 from .core import VIDEO, library_folders
 from .coverage import MAX_FILES, _walk
+from . import instrumental
 from .status import fuzzy_rank, song_status, video_status
 
 CACHE_SECONDS = 60
@@ -74,6 +75,7 @@ def search(store, root, query, kind="", library=None, limit=200, offset=0):
     targets = settings.target_languages
     page = ranked[offset:offset + limit]
     inside = embedded.lookup(store, root, [r[2] for r in page])   # saved answers only; nothing is probed here
+    quiet = instrumental.snapshot(store)
     listed, entries = {}, []
     for _rank, _key, relative, name, file_kind in page:
         parent = Path(relative).parent
@@ -83,7 +85,7 @@ def search(store, root, query, kind="", library=None, limit=200, offset=0):
             names = listed[parent]
             stem = Path(name).stem
             status = (video_status(root / parent, stem, names, targets, inside.get(relative), settings.skip_existing) if file_kind == "video"
-                      else song_status(root / parent, stem, names, inside.get(relative)))
+                      else song_status(root / parent, stem, names, inside.get(relative), relative in quiet))
         except OSError:
             continue  # moved or deleted since the list was made
         entries.append({"path": relative, "name": name, "directory": False, "subtitle": False, "kind": file_kind,

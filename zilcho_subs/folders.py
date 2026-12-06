@@ -37,7 +37,7 @@ def _files(data):
     for path, languages in data["_videos"]:
         yield path, True, wanted <= languages
     for path, lyrics, _enhanced, _has_lrc in data["_songs"]:
-        yield path, False, bool(lyrics)
+        yield path, False, bool(lyrics) or path in data["_instrumental"]
 
 
 def _colour(entry):
@@ -133,7 +133,7 @@ def queue_words(store, root, paths, library=None, create=False, confirm=False):
     root = Path(root).resolve()
     timing, making = [], []
     found = {"time": 0, "missing": 0, "done": 0, "other": 0, "already": 0,
-             "queued": 0, "left_out": 0}
+             "instrumental": 0, "queued": 0, "left_out": 0}
     for file, lyrics, enhanced, _has_lrc in data["_songs"]:
         if not prefixes or not file.startswith(prefixes):
             continue
@@ -146,6 +146,8 @@ def queue_words(store, root, paths, library=None, create=False, confirm=False):
             timing.append(("lyrics", {"path": file, "mode": "align", "settings": settings}))
         elif lyrics:
             found["other"] += 1
+        elif file in data["_instrumental"]:
+            found["instrumental"] += 1
         else:
             making.append(("lyrics", {"path": file, "regenerate": False,
                                       "settings": {**settings, "lyrics_words": True}}))

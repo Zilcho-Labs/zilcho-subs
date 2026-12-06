@@ -57,13 +57,14 @@ def _has_word_timing(path, limit=16384):
         return False
 
 
-def song_status(folder, stem, names, embedded=None):
+def song_status(folder, stem, names, embedded=None, instrumental=False):
     """Lyrics next to a song, or inside it.
 
     lyrics: Song.lrc, Song.txt or our Song.AI.lrc/.txt is there, or the file has a
     lyrics tag (embedded; None means not looked at yet, a failed look counts as no tag).
     enhanced: word-by-word lyrics: Song.words.lrc, or word times inside Song.lrc
     (or Song.AI.lrc). Tags inside the file never count as enhanced.
+    instrumental: the song was found to have no singing (or marked so) and has no lyrics.
     Also: lyrics_file, lyrics_embedded, lyrics_source, checked and error.
     """
     names = set(names)
@@ -73,7 +74,7 @@ def song_status(folder, stem, names, embedded=None):
     enhanced = words or any(_has_word_timing(Path(folder) / n) for n in lrc)
     files = sorted(set(lrc) | set(plain) | ({stem + ".words.lrc"} if words else set()))
     in_file, inside = bool(lrc or plain), _embedded.has_lyrics(embedded)
-    return {"lyrics": in_file or inside, "enhanced": enhanced, "files": files,
+    return {"lyrics": in_file or inside, "enhanced": enhanced, "files": files, "instrumental": bool(instrumental) and not (in_file or inside),
             "lyrics_file": in_file, "lyrics_embedded": inside, "lyrics_source": _source(inside, in_file, embedded),
             "checked": embedded is not None, "error": (embedded or {}).get("error")}
 

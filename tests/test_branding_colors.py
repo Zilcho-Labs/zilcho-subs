@@ -1,4 +1,4 @@
-"""The app's highlight colour is the teal of its icon; the old purple theme is gone."""
+"""The app's highlight colour is the teal of its icon; the old purple theme is gone. (Instrumental songs get a purple chip on purpose, in layout.css.)"""
 import colorsys
 import re
 from pathlib import Path

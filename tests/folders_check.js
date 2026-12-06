@@ -25,6 +25,7 @@ assert.ok(ctx.fileDone({ kind: 'video', status: { subs: ['en'], missing: [] } })
 assert.ok(!ctx.fileDone({ kind: 'video', status: { subs: ['en'], missing: ['es'] } }));
 assert.ok(ctx.fileDone({ kind: 'song', status: { lyrics: true } }));
 assert.ok(!ctx.fileDone({ kind: 'song', status: { lyrics: false } }));
+assert.ok(ctx.fileDone({ kind: 'song', status: { lyrics: false, instrumental: true } }));
 assert.ok(!ctx.fileDone({ kind: 'subtitle' }));
 
 const entries = [{ path: 'a', name: 'a' }, { path: 'b', name: 'b' }];

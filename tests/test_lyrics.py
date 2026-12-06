@@ -189,8 +189,12 @@ def test_no_singing_and_changed_song_write_nothing(music):
 
     store.enqueue('lyrics', {'path': 'music/Song.flac', 'settings': store.settings().model_dump()})
     job = store.claim()
-    with pytest.raises(ValueError, match='No singing'):
-        process_lyrics(store, job, root, Silent(), lambda _p: INFO, extract_fake)
+    process_lyrics(store, job, root, Silent(), lambda _p: INFO, extract_fake)   # nothing sung: marked instrumental, no file
+    assert store.job(job['id'])['status'] == 'completed' and 'instrumental' in store.job(job['id'])['stage']
+    from zilcho_subs import instrumental
+    assert instrumental.snapshot(store) == {'music/Song.flac'}
+    assert not list((root / 'music').glob('Song.*lrc')) and not (root / 'music' / 'Song.txt').exists()
+    instrumental.unmark(store, 'music/Song.flac')
 
     class Changing(FakeEngine):
         def lyrics(self, *args):
@@ -343,3 +347,13 @@ def test_thank_you_after_the_song_ends_is_dropped():
     assert [l['text'] for l in lyric_lines(words)] == ['We were young and never afraid']
     sung = timed('We were young and never afraid') + timed('Thank you', start=2.5)
     assert lyric_lines(sung)[-1]['text'].endswith('Thank you')  # sung, so kept
+
+
+def test_lyrics_job_clears_instrumental_mark_when_singing_found(music):
+    from zilcho_subs import instrumental
+    store, root, _song = music
+    instrumental.mark(store, 'music/Song.flac', 'you')
+    assert instrumental.is_marked(store, 'music/Song.flac')
+    job = run(store, root, FakeEngine())
+    assert job['status'] == 'completed'
+    assert not instrumental.is_marked(store, 'music/Song.flac')

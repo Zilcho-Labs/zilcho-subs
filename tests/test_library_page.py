@@ -38,7 +38,7 @@ def test_page_logic_under_node():
 
 def test_every_script_id_exists_and_the_sidebar_has_eight_entries():
     out = run_node('page_wiring_check.js')
-    assert out['nav'] == ['Library', 'History &amp; Quality', 'Library status', 'Translate SRT', 'Models &amp; Languages', 'Settings', 'My Account']
+    assert out['nav'] == ['Library', 'History', 'Library status', 'Translate SRT', 'Models &amp; Languages', 'Settings', 'My Account']
 
 
 def test_moved_features_are_where_the_card_put_them():

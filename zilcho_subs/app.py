@@ -22,7 +22,7 @@ from .sounds import sound_model_ready
 from .denoise import model_ready as cleanup_model_ready
 from .runner import Runner
 from . import monitor as library
-from . import embedded, external, jellyfin, mediaserver, library_search
+from . import embedded, external, instrumental, jellyfin, mediaserver, library_search
 from . import cpu
 from . import status as file_status
 
@@ -89,6 +89,9 @@ class KeyName(BaseModel):
 class FolderQueue(BaseModel):
     paths: list[str] = Field(min_length=1,max_length=500)
     confirm: bool = False
+class InstrumentalMark(BaseModel):
+    paths: list[str] = Field(min_length=1,max_length=500)
+    value: bool = True
 class FolderWords(FolderQueue):
     create: bool = False
 class ExternalRequest(BaseModel):
@@ -304,11 +307,11 @@ def create_app(config=None,media=None,password=None,run_workers=True):
         elif items:
             total,rows=library.items(store,state or None,kind or None,0 if limit<=0 else min(limit,10000),max(0,offset),q[:200],missing or None,sort,folders)
             inside=embedded.lookup(store,root,[r['path'] for r in rows])   # saved answers only
-            skip=store.settings().skip_existing
-            for row in rows: row['status']=audit_status(row,inside.get(row['path']),skip)
+            skip=store.settings().skip_existing; quiet=instrumental.snapshot(store)
+            for row in rows: row['status']=audit_status(row,inside.get(row['path']),skip,quiet)
             result.update(total=total,items=rows)
         return result
-    def audit_status(row,inside=None,skip=True):
+    def audit_status(row,inside=None,skip=True,quiet=None):
         # What's next to the file, from the names the last check saw, plus what's inside it (if known).
         stem=Path(row['path']).stem
         if row['kind']=='video':
@@ -320,7 +323,7 @@ def create_app(config=None,media=None,password=None,run_workers=True):
             status=file_status.video_status_from(sorted(langs),[],inside,skip)
             # The audit decided what's missing (it knows the settings it ran with).
             return {**status,'subs':sorted(langs|(embedded.languages(inside) if skip else set())),'missing':row['missing']}
-        return file_status.song_status((root/row['path']).parent,stem,row['found'],inside)
+        return file_status.song_status((root/row['path']).parent,stem,row['found'],inside,row['path'] in quiet if quiet is not None else instrumental.is_marked(store,row['path']))
     @app.post('/api/audit/batch')
     def audit_batch(data:AuditBatch):
         # Queue selected: the same as pressing each file's own Make button.
@@ -389,10 +392,10 @@ def create_app(config=None,media=None,password=None,run_workers=True):
             except ValueError: continue   # gone or not a media file: skip it, check the rest
             if in_folders(file.relative_to(Path(root).resolve()).as_posix(),folders): paths.append(path)
         results=embedded.check_many(store,root,paths,data.force)
-        statuses={}
+        statuses={}; quiet=instrumental.snapshot(store)
         for path,result in results.items():
             file=media_path(root,path,file=True,kinds=VIDEO|AUDIO); parent=file.parent; names=sorted(os.listdir(parent))
-            statuses[path]=file_status.video_status(parent,file.stem,names,settings.target_languages,result,settings.skip_existing) if file.suffix.lower() in VIDEO else file_status.song_status(parent,file.stem,names,result)
+            statuses[path]=file_status.video_status(parent,file.stem,names,settings.target_languages,result,settings.skip_existing) if file.suffix.lower() in VIDEO else file_status.song_status(parent,file.stem,names,result,path in quiet)
         return {'statuses':statuses}
     @app.post('/api/coverage/inside')
     def coverage_inside(lib:str=Query('',alias='library')):
@@ -510,7 +513,8 @@ def create_app(config=None,media=None,password=None,run_workers=True):
                 if p.is_file(): songs.append((entry,p))
                 entries.append(entry)
         inside=embedded.lookup(store,root,[e['path'] for e,_p in songs])   # saved answers only
-        for entry,p in songs: entry['status']=file_status.song_status(folder,p.stem,names,inside.get(entry['path']))
+        quiet=instrumental.snapshot(store)
+        for entry,p in songs: entry['status']=file_status.song_status(folder,p.stem,names,inside.get(entry['path']),entry['path'] in quiet)
         return {'path':path,'entries':entries,'truncated':truncated}
     @app.get('/api/library/search')
     def library_file_search(q:str='',kind:str='',limit:int=200,offset:int=0,lib:str=Query('',alias='library')):
@@ -533,6 +537,15 @@ def create_app(config=None,media=None,password=None,run_workers=True):
                 errors.append({'path':path,'error':str(error)})
                 if 'Queue is full' in str(error): break
         return {'ids':ids,'count':len(ids),'errors':errors}
+    @app.post('/api/instrumental')
+    def mark_instrumental(data:InstrumentalMark):
+        # "Mark as instrumental" / "Not instrumental": a note in Subs' own settings, never a file next to the song.
+        done=0
+        for path in dict.fromkeys(data.paths):
+            try: media_path(root,path,file=True,kinds=AUDIO)
+            except (ValueError,OSError): continue
+            (instrumental.mark(store,path,'you') if data.value else instrumental.unmark(store,path)); done+=1
+        return {'count':done}
     @app.post('/api/lyrics/align')
     def align_lyrics_batch(data:AlignBatch):
         # "Add word timing (keep my words)": one lyrics job per song that only writes Song.words.lrc.

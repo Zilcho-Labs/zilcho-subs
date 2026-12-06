@@ -41,6 +41,7 @@ function statusChips(kind,status,onRetry){
   if(status.bitmap&&status.bitmap.length)out.append(chip('Image subtitles: '+status.bitmap.join(', ')));
   if((status.subs.length||status.unknown)&&status.missing.length)out.append(chip('Missing: '+status.missing.join(', '),'warn'));
  }else if(status.lyrics){out.append(chip(lyricsLabel(status),'ok'),status.enhanced?chip('Enhanced: yes','ok'):chip('Enhanced: no'));}
+ else if(status.instrumental){const quiet=chip('Instrumental','inst');quiet.title='No singing was found in this song, so it needs no lyrics.';out.append(quiet);}
  else out.append(chip('Lyrics: missing','warn'),...(status.enhanced?[chip('Enhanced: yes','ok')]:[]));
  if(status.error){const failed=chip('Scan failed','warn');failed.title=status.error;out.append(failed);
   if(onRetry){const b=node('button','Retry scan','quiet small');b.type='button';b.onclick=onRetry;out.append(b);}}
@@ -104,6 +105,7 @@ function listView(o){
    else r.prepend(node('span',undefined,'row-pick-space'));
    rows.append(r);}
   if(!v.shown.length){const empty=node('div',undefined,'empty');empty.append(node('strong',o.emptyTitle?o.emptyTitle():'Nothing here.'),node('p',search.value.trim()||filter.value?'Nothing matches your search or filter.':(o.emptyText?o.emptyText():''),'muted'));rows.append(empty);}
+  if(typeof upgradeTips==='function')upgradeTips(rows);
   renderPager(pages);renderBar();}
 
  function pageButton(label,page,current,aria){const b=node('button',label,current?'secondary current':'quiet');b.type='button';if(aria)b.setAttribute('aria-label',aria);if(current)b.setAttribute('aria-current','page');
@@ -131,7 +133,8 @@ function listView(o){
    bar.append(action('Clear selection',async()=>{v.selected.clear();redraw();},'quiet'));}
   else{const total=pickableCount();
    if(total>pickable.length)bar.append(action(o.selectAllLabel?o.selectAllLabel(total):'Select all '+total,async()=>{for(const k of await allKeys())v.selected.add(k);redraw();},'quiet'));}
-  bar.append(...(o.all?o.all(api_v):[]));}
+  bar.append(...(o.all?o.all(api_v):[]));
+  if(typeof upgradeTips==='function')upgradeTips(bar);}
  const redraw=()=>render(v.size?Math.max(1,Math.ceil(v.total/v.size)):1);
 
  const api_v={

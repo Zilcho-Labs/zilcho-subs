@@ -4,6 +4,11 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.3.0 (December 6, 2026)
+
+- **Instrumental songs.** When Subs listens to a song and finds no singing, it no longer calls that a failure: the song is marked instrumental (purple tag), counts as done (including in Library status), and its folder can turn green. Nothing is written next to your music. You can also mark or clear a song yourself (with a `?` explanation), and running Make lyrics clears the mark automatically if singing is found.
+- **Easier Library and History pages (Forge parity).** Ticking folders or using the new tap-anywhere **Select Folders** mode shows a responsive bottom action bar (Make subtitles & lyrics, Add word timing, Clear) that stays clear of the mobile Queue button, plus a floating **Jump to Top** button on long folder lists. Empty subfolder sections hide inside leaf folders, the side Queue now has quick Move up / Resume / Cancel buttons, tooltips stay on-screen automatically, phone headers and folder rows are more compact, and History has All / Running & waiting / Done / Failed filters with tidy `More ▾` menus and optional `Select jobs` checkboxes.
+
 ## 1.2.1 (December 5, 2026)
 
 - **Privacy fix: usage reporting to Microsoft is switched off.** ONNX Runtime, a component used for
