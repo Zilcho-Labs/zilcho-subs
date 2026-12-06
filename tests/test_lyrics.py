@@ -386,3 +386,29 @@ def test_song_button_makes_lyrics_when_the_song_has_none(client):
     new = store.claim()
     process_lyrics(store, new, root, FakeEngine(), lambda _p: INFO, extract_fake)
     assert (root / 'music' / 'Song.lrc').is_file() and (root / 'music' / 'Song.words.lrc').is_file()
+
+
+@pytest.mark.parametrize('body', ['', '\n  \n', '[ti:Gratitude]\n[ar:Band]\n'])
+def test_empty_lyrics_file_with_only_tags_is_replaced_and_not_found_again(music, body):
+    store, root, _song = music
+    (root / 'music' / 'Song.lrc').write_text(body, encoding='utf-8')
+    spec = {'path': 'music/Song.flac', 'mode': 'align', 'settings': store.settings().model_dump()}
+    store.enqueue('lyrics', spec)
+    process_lyrics(store, store.claim(), root, FakeEngine(), lambda _p: INFO, extract_fake)
+    new = store.claim()   # the new lyrics job is next; pressing again meanwhile must not pile up a second one
+    again_id = store.enqueue('lyrics', {**spec, 'create': True})
+    process_lyrics(store, new, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert store.job(new['id'])['status'] == 'completed'
+    assert store.job(again_id)['status'] == 'queued'
+    assert 'Hello' in (root / 'music' / 'Song.lrc').read_text(encoding='utf-8')
+    assert not (root / 'music' / 'Song.AI.lrc').exists()
+
+
+def test_lrc_with_untimed_text_is_left_alone(music):
+    store, root, _song = music
+    (root / 'music' / 'Song.lrc').write_text('just some words\nmore words\n', encoding='utf-8')
+    store.enqueue('lyrics', {'path': 'music/Song.flac', 'mode': 'align', 'settings': store.settings().model_dump()})
+    job = store.claim()
+    process_lyrics(store, job, root, FakeEngine(), lambda _p: INFO, extract_fake)
+    assert store.job(job['id'])['status'] == 'skipped'
+    assert (root / 'music' / 'Song.lrc').read_text(encoding='utf-8').startswith('just some')
