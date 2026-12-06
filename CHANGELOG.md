@@ -4,6 +4,12 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.5.2 (December 6, 2026)
+
+- **An empty lyrics file is always fixed.** Pressing Add word timing on a song whose lyrics file is empty now
+  makes new lyrics with word timing every time, from any button. The "Also make lyrics" box is only needed for
+  songs with no lyrics file at all.
+
 ## 1.5.1 (December 6, 2026)
 
 - **Word timing fixes empty or missing lyrics itself.** When you add word timing to a song whose lyrics file is

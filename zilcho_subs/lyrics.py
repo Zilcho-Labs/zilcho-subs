@@ -367,8 +367,8 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
     if source.stat().st_size > 500_000:
         raise ValueError('Lyrics file is too large')
     content = source.read_text(encoding='utf-8-sig')
-    if not any(text for _at, text in align.read(content)[1]) and spec.get('create'):
-        # The lyrics file is empty and the owner ticked "also make lyrics": make them here, with word timing.
+    if not any(text for _at, text in align.read(content)[1]):
+        # The lyrics file is empty (nothing to time): always make real lyrics here, with word timing.
         if not content.strip() and source.name == song.stem + '.lrc':
             source.unlink()   # a blank file holds nothing worth keeping and would make the new lyrics go aside
         return make_instead(source.name + ' was empty', bool(content.strip()))
