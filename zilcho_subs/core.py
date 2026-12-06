@@ -86,6 +86,7 @@ class Settings(BaseModel):
     lyrics_language: str = "auto"
     lyrics_words: bool = True
     lyrics_lrc_words: bool = False  # word timing inside Song.lrc (Jellyfin reads only Song.lrc)
+    lyrics_online: bool = False  # look a song up on lrclib.net first (sends its title, artist, album and length)
 
     @model_validator(mode="before")
     @classmethod

@@ -14,7 +14,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from . import instrumental
+from . import instrumental, lrclib
 from .core import AUDIO, JobPaused, Settings, media_path
 from .timing import display_width, is_hallucination, low_confidence
 
@@ -387,6 +387,49 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
     store.update(job['id'], outputs={'words': saved}, status='completed', progress=100, stage=align.summary(report))
 
 
+def save_online(store, job, root, song, spec, settings, info, progress):
+    """Tries LRCLIB for a song's lyrics (only when the owner switched this on). True when the job is done
+    (lyrics saved, or the song is listed as instrumental); False to go on and make the lyrics here."""
+    meta = song_tags(info)
+    progress('Looking for these lyrics on LRCLIB', 4)
+    found = lrclib.lookup(meta, info['duration'])
+    if not found:
+        return False
+    if found['instrumental'] and not found['synced'].strip():
+        instrumental.mark(store, spec['path'], 'lrclib')
+        store.update(job['id'], status='completed', progress=100, stage='LRCLIB lists this song as instrumental')
+        return True
+    try:
+        parsed = parse_lrc(found['synced'])
+    except ValueError:
+        return False   # not a usable lyrics file: make them here instead
+    lines = lines_from_lrc(parsed, duration=info['duration'])
+    if not lines:
+        return False
+    progress('Saving lyrics found online', 90)
+    instrumental.unmark(store, spec['path'])
+    outputs = {name: publish(store, root, song, SUFFIXES[name], text).relative_to(root).as_posix()
+               for name, text in (('lrc', render_lrc(lines, meta, info['duration'], words=False)), ('txt', render_text(lines)))}
+    data = {'song': spec['path'], 'title': meta['title'] or song.stem, 'artist': meta['artist'], 'album': meta['album'],
+            'language': '', 'duration': info['duration'], 'lines': lines, 'source': 'lrclib'}
+    path = lyrics_data_path(store, job['id'])
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    temp.replace(path)
+    stage = 'Lyrics found on LRCLIB and saved as ' + Path(outputs['lrc']).name
+    if settings.lyrics_words:
+        # The owner wants word-by-word lyrics: time the words of the lyrics just saved (a separate job).
+        try:
+            store.enqueue('lyrics', {'path': spec['path'], 'mode': 'align', 'settings': spec['settings']})
+            stage += '. Word timing queued.'
+        except ValueError:
+            stage += '. The queue is full: press Add word timing later for word-by-word.'
+    else:
+        stage += '. Use Add word timing for word-by-word.'
+    store.update(job['id'], outputs=outputs, status='completed', progress=100, stage=stage)
+    return True
+
+
 def process_lyrics(store, job, media_root, engine=None, probe_fn=None, extract_fn=None):
     from .pipeline import LocalEngine, extract, local_environment, model_ready, probe, select_audio
     probe_fn = probe_fn or probe
@@ -418,6 +461,8 @@ def process_lyrics(store, job, media_root, engine=None, probe_fn=None, extract_f
                      stage='Lyrics already made by Zilcho Subs; tick Regenerate to make them again' if mine else 'This song already has a lyrics file (.lrc)')
         return
     info = probe_fn(song)
+    if settings.lyrics_online and save_online(store, job, root, song, spec, settings, info, progress):
+        return
     stream = select_audio(info)
     engine = engine or LocalEngine(store.config)
     if isinstance(engine, LocalEngine) and not model_ready(store.config, settings.model):

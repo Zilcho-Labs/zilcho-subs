@@ -4,6 +4,16 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.4.0 (December 6, 2026)
+
+- **Look up song lyrics online first (off by default).** In Settings, tick **Look for song lyrics online
+  first (LRCLIB)**. Before listening to a song, Subs asks lrclib.net, a free lyrics site, for its lyrics. When
+  it is on, only the song's title, artist, album and length (from its tags) are sent: no file names, folders,
+  audio or account details. A match with line times is saved as Song.lrc and Song.txt; a song the site lists as
+  instrumental is marked instrumental; no match, or no connection, and Subs makes the lyrics itself as before.
+  If "Also save word-by-word song lyrics" is ticked (it is by default), Subs then queues word timing for the
+  lyrics it just downloaded, so you get the word-by-word file from the real words.
+
 ## 1.3.0 (December 6, 2026)
 
 - **Instrumental songs.** When Subs listens to a song and finds no singing, it no longer calls that a failure: the song is marked instrumental (purple tag), counts as done (including in Library status), and its folder can turn green. Nothing is written next to your music. You can also mark or clear a song yourself (with a `?` explanation), and running Make lyrics clears the mark automatically if singing is found.
