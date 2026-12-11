@@ -16,6 +16,8 @@ Made by [Zilcho Labs](https://zilcholabs.com). Zilcho Subs is an independent pro
 - **Sound captions (optional).** Adds captions such as `[Dog barking]` to English subtitles using a small local sound classifier.
 - **Add word timing to lyrics you already have.** Adds `Song.words.lrc` for karaoke-style players
   without changing your words. It runs on the processor and can take several minutes a song.
+  A plain `Song.txt` with no `.lrc` works too: your words are lined up with the song to make `Song.lrc` and
+  `Song.words.lrc`.
 - **Song lyrics.** Makes `.lrc` lyric files for music, line by line and optionally word by word for karaoke-style players. Lines follow the song's phrases.
 - **Accounts, two-step codes & notifications.** First start generates a one-time setup code to create your **Super Admin** account. Add Admin or User accounts, protect accounts with TOTP two-step authenticator apps and backup codes, reset forgotten passwords by email, and send job/error alerts over SMTP email or 20+ messaging services via Apprise.
 - **A queue that's easy to manage.** Pause, reorder, retry and "run next"; an interrupted video resumes from its last finished part. Set processing hours, view coverage and watch folders under **Library status**, and optionally notify Jellyfin, Emby or Plex when new files are ready ([docs/MONITOR-LIBRARY.md](docs/MONITOR-LIBRARY.md)).

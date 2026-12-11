@@ -12,6 +12,8 @@ SAMPLE_RATE = 16000
 PADS = (0.2, 1.0, 2.5)   # extra seconds around a line, tried in this order
 MIN_SCORE = 0.15         # mean model confidence for a line's words
 MAX_SQUASHED = 0.34      # share of words given (almost) no time before the line is doubted
+LINE_MATCH_SHARE = 0.3  # plain lyrics: share of all words that must be found in the song
+UNHEARD_GAP = 3.0        # plain lyrics: seconds between lines that were not heard
 MATCH_SHARE = 0.6        # listen-and-match: share of a line's words that must be heard
 CROWDED_RATE = 6.0       # words per second nobody sings
 CROWDED_LINES = 3        # this many crowded lines: the file may be another version's
@@ -97,6 +99,61 @@ def _render(text, times, start, end):
         last = match.start()
     final = max(previous, min(times[-1][1], end))
     return ''.join(out) + text[last:] + f'<{stamp(final)}>'
+
+
+_SECTION = re.compile(r"^\[[^\]]*\]$")
+
+
+def plain_lines(text):
+    """The sung lines of a plain lyrics file: no blank lines and no [verse] or [chorus] tags."""
+    return [line.strip() for line in text.replace('\r\n', '\n').split('\n')
+            if line.strip() and not _SECTION.match(line.strip())]
+
+
+def estimate_line_times(lines, heard, duration):
+    """[(seconds, line)] for plain lyrics, found by matching their words to the words heard in the song.
+
+    heard is [(start, word)]. A line that was not heard is placed between its neighbours (or just after the
+    last heard line). Returns None when too few of the words can be found to trust the result.
+    """
+    words = [(i, _norm(w)) for i, line in enumerate(lines) for w in units(line)]
+    words = [(i, w) for i, w in words if w]
+    near = [(at, _norm(word)) for at, word in heard if _norm(word)]
+    if not words or not near:
+        return None
+    first, last, found = {}, {}, 0
+    matcher = difflib.SequenceMatcher(None, [w for _i, w in words], [w for _at, w in near], autojunk=False)
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            line, at = words[block.a + k][0], near[block.b + k][0]
+            first.setdefault(line, at)
+            last[line] = at
+            found += 1
+    if found < 2 or found < LINE_MATCH_SHARE * len(words):
+        return None
+    known = [i for i in range(len(lines)) if i in first]
+    times, ends = {}, {}
+    for i in known:
+        times[i], ends[i] = max(0.0, first[i] - 0.3), last[i]
+    for i in range(len(lines)):
+        if i in times:
+            continue
+        before = max((j for j in known if j < i), default=None)
+        after = min((j for j in known if j > i), default=None)
+        if before is not None and after is not None:
+            gap = [k for k in range(before + 1, after)]
+            step = (times[after] - ends[before]) / (len(gap) + 1)
+            times[i] = ends[before] + step * (i - before)
+        elif before is not None:
+            times[i] = min(max(ends[before], times.get(i - 1, ends[before])) + UNHEARD_GAP, max(duration - 0.5, 0.0))
+        else:
+            ahead = times[after] if after is not None else 0.0
+            times[i] = max(0.0, ahead - UNHEARD_GAP * (after - i))
+    rows, previous = [], 0.0
+    for i, line in enumerate(lines):
+        previous = max(previous, min(times[i], max(duration - 0.1, 0.0)))
+        rows.append((previous, line))
+    return rows
 
 
 def time_lyrics(content, ears, duration, progress=lambda _share: None):
@@ -192,6 +249,11 @@ class WhisperEars:
         return result
 
     def heard(self):
+        if getattr(self, '_heard', None) is None:   # listening to a whole song is slow: do it once
+            self._heard = self._listen()
+        return self._heard
+
+    def _listen(self):
         segments, _info = self.model.transcribe(self.audio, language=self.language, task='transcribe',
                                                 word_timestamps=True, vad_filter=False,
                                                 condition_on_previous_text=False, beam_size=5,

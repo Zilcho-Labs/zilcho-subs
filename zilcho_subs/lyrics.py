@@ -372,14 +372,27 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
         store.update(job['id'], status='completed', progress=100,
                      stage=name + ': making new lyrics with word timing (queued)')
 
+    plain_text = None
     if source is None:
+        # No .lrc at all: the owner's own plain lyrics (Song.txt) are the words to line up with the song.
+        plain = song.with_name(song.stem + '.txt')
+        if plain.is_file() and not plain.is_symlink():
+            if plain.stat().st_size > 500_000:
+                raise ValueError('Lyrics file is too large')
+            plain_text = plain.read_text(encoding='utf-8-sig')
+            if not align.plain_lines(plain_text):
+                plain_text = None
+    if source is None and plain_text is None:
         if spec.get('create'):
             return make_instead('No lyrics yet')
         return skip('This song has no line-timed lyrics (.lrc) to add word timing to')
-    if source.stat().st_size > 500_000:
-        raise ValueError('Lyrics file is too large')
-    content = source.read_text(encoding='utf-8-sig')
-    if not any(text for _at, text in align.read(content)[1]):
+    if plain_text is not None:
+        source, content = plain, None
+    else:
+        if source.stat().st_size > 500_000:
+            raise ValueError('Lyrics file is too large')
+        content = source.read_text(encoding='utf-8-sig')
+    if content is not None and not any(text for _at, text in align.read(content)[1]):
         # The lyrics file is empty (nothing to time): always make real lyrics here, with word timing.
         if any(line.strip() and not (line.strip().startswith('[') and line.strip().endswith(']'))
                for line in content.splitlines()):
@@ -389,13 +402,13 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
         # instead of going aside, which would leave this empty file to be found again next time.
         source.unlink()
         return make_instead(source.name + ' was empty')
-    if align.has_word_times(content):
+    if content is not None and align.has_word_times(content):
         return skip(source.name + ' already has word timing')
     target = song.with_name(song.stem + '.words.lrc')
     if target.exists() and not (target.is_file() and not target.is_symlink()
                                 and store.owns_lyrics(target.relative_to(root).as_posix(), file_digest(target))):
         return skip(target.name + ' was not made by Zilcho Subs, so it was left alone')
-    if not any(text for _at, text in align.read(content)[1]):
+    if content is not None and not any(text for _at, text in align.read(content)[1]):
         return skip(source.name + ' has no line times to work from')
     info = probe_fn(song)
     stream = select_audio(info)
@@ -409,16 +422,32 @@ def process_word_timing(store, job, media_root, engine, probe_fn, extract_fn, pr
         progress('Loading the speech model', 8)
         ears = engine.align_lyrics(audio, settings)
         ears.offset = offset
+        line_timed = None
+        if plain_text is not None:
+            progress('Listening to the song to find your lines', 10)
+            rows = align.estimate_line_times(align.plain_lines(plain_text), ears.heard(), info['duration'] + offset)
+            if rows is None:
+                raise ValueError('Zilcho Subs could not line up the words in ' + source.name
+                                 + ' with this song, so nothing was written')
+            line_timed = ''.join(f'[{align.stamp(at)}]{text}\n' for at, text in rows)
+            content = line_timed
         text, report = align.time_lyrics(content, ears, info['duration'] + offset,
-                                         lambda share: progress('Timing your words', 10 + 80 * share))
+                                         lambda share: progress('Timing your words', 20 + 70 * share))
     if not report['timed']:
         raise ValueError('Zilcho Subs could not time any line of these lyrics, so nothing was written')
     progress('Saving lyrics', 95)
     song = media_path(media_root, spec['path'], file=True, kinds=AUDIO)
     if (song.stat().st_size, song.stat().st_mtime_ns) != fingerprint:
         raise ValueError('The song file changed while it was being processed; try again')
-    saved = publish(store, root, song, SUFFIXES['words'], text).relative_to(root).as_posix()
-    store.update(job['id'], outputs={'words': saved}, status='completed', progress=100, stage=align.summary(report))
+    outputs = {}
+    if line_timed is not None:
+        # Song.txt had no times: also save its words as line-synced lyrics (Song.lrc, or Song.AI.lrc if one appeared).
+        outputs['lrc'] = publish(store, root, song, SUFFIXES['lrc'], line_timed).relative_to(root).as_posix()
+    outputs['words'] = publish(store, root, song, SUFFIXES['words'], text).relative_to(root).as_posix()
+    stage = align.summary(report)
+    if line_timed is not None:
+        stage += ' (line times made from ' + source.name + ', which was not changed)'
+    store.update(job['id'], outputs=outputs, status='completed', progress=100, stage=stage)
 
 
 def save_online(store, job, root, song, spec, settings, info, progress):

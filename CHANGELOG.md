@@ -4,6 +4,14 @@ What changed in each version of Zilcho Subs, newest first. The version shown in
 the app's footer comes from `zilcho_subs/__init__.py`. How and when to raise it
 is in [VERSIONING.md](VERSIONING.md).
 
+## 1.6.0 (December 11, 2026)
+
+- **Your own plain lyrics (`Song.txt`) are now used.** When a song has a `Song.txt` but no `.lrc`, Add word timing
+  listens to the song, finds your lines in it, and makes `Song.lrc` (line-synced) and `Song.words.lrc` (word by
+  word) from your exact words instead of guessing new ones. Section tags like `[verse]` and blank lines are
+  ignored. `Song.txt` is never changed. If too few of your words can be found in the song, nothing is written.
+  A song that already has a `.lrc` or `.AI.lrc` works as before.
+
 ## 1.5.4 (December 6, 2026)
 
 - **Lyrics with words but no times are no longer skipped by word timing.** When a song's `.lrc` holds lyric text
